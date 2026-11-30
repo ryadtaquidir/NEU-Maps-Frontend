@@ -1,0 +1,776 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>Indoor Navigation | NEU Maps</title>
+
+    <link rel="stylesheet" href="css/style.css">
+</head>
+
+<body>
+
+    <header>
+        <nav class="navbar">
+            <h1 class="logo">NEU Maps</h1>
+
+            <div class="nav-links">
+                <a href="index.html">Home</a>
+                <a href="buildings.html">Buildings</a>
+            </div>
+        </nav>
+    </header>
+
+    <main>
+        <section class="navigation-page">
+
+            <h2>Indoor Navigation</h2>
+
+            <p>
+                Follow the directions to reach
+                your classroom.
+            </p>
+
+            <div class="navigation-info">
+                <h3>Your Destination</h3>
+                <p id="destination-name">
+                    No classroom selected
+                </p>
+            </div>
+
+            <!-- Student Location Status -->
+            <div class="location-status">
+                <h3>Your Current Location</h3>
+
+                <p id="location-status-text">
+                    Location not established
+                </p>
+
+                <p id="tracking-method">
+                    Tracking method: Not active
+                </p>
+
+                <button type="button" id="select-entrance">
+                    Start from Main Entrance
+                </button>
+
+
+                <p>
+                    Scan a QR checkpoint to confirm
+                    your starting position.
+                </p>
+
+                <!-- Sensor Compatibility Check -->
+                <button type="button" id="check-sensors">
+                    Check Sensor Support
+                </button>
+
+                <p id="sensor-status">
+                    Sensor support not checked
+                </p>
+
+                <!-- Live Sensor Data -->
+                <div class="sensor-data">
+                    <h3>Live Sensor Data</h3>
+
+                    <p id="acceleration-data">
+                        Acceleration: Waiting for readings
+                    </p>
+
+                    <p id="orientation-data">
+                        Orientation: Waiting for readings
+                    </p>
+                </div>
+
+                <!-- Automatic, experimental walking detection -->
+                <div class="step-tracking">
+                    <h3>Walking Step Detection</h3>
+
+                    <p id="step-count">Steps detected: 0</p>
+
+                    <p id="step-status">
+                        Step tracking: Select the entrance and enable sensors.
+                    </p>
+
+                    <p>
+                        Experimental route-following estimate. The marker
+                        does not confirm your real indoor position.
+                    </p>
+                </div>
+
+            </div>
+
+
+            <div class="navigation-map">
+                <h3>Navigation Map</h3>
+
+                <p id="navigation-floor">
+                    Ground Floor
+                </p>
+
+                <object
+                    id="navigation-floor-map"
+                    data="maps/egitim-sarayi/floor-0.svg"
+                    type="image/svg+xml"
+                    aria-label="Indoor navigation floor map"
+                    class="floor-map"
+                >
+                    Floor map could not be displayed.
+                </object>
+            </div>
+
+
+            <div class="navigation-instructions">
+                <h3>Directions</h3>
+
+                <p id="current-instruction">
+                    Select a classroom to begin navigation.
+                </p>
+            </div>
+
+        </section>
+    </main>
+
+    <script>
+        // Read information from the URL
+        const urlParams = new URLSearchParams(window.location.search);
+
+        // Get the selected building and classroom
+        const building = urlParams.get("building");
+        const room = urlParams.get("room");
+
+        // Find the destination display
+        const destinationName = document.getElementById("destination-name");
+
+        // Display the selected classroom
+        if (building === "egitim-sarayi" && room && room.trim()) {
+            destinationName.textContent = `Eğitim Sarayı - Classroom ${room.trim()}`;
+        }
+
+        // Check browser sensor API availability
+        const checkSensorsButton =
+            document.getElementById("check-sensors");
+
+        const sensorStatus =
+            document.getElementById("sensor-status");
+
+        // Track whether actual readings have arrived
+        let motionReceived = false;
+        let orientationReceived = false;
+
+        // Find the live sensor data displays
+        const accelerationData =
+            document.getElementById("acceleration-data");
+
+        const orientationData =
+            document.getElementById("orientation-data");
+
+        // Experimental PDR: real sensor events drive route progress.
+        // IMPORTANT: 12 SVG units per detected step is an uncalibrated
+        // visualization value, NOT a real-world walking distance.
+        const SVG_UNITS_PER_STEP = 12;
+        const STEP_THRESHOLD = 1.6;
+        const MIN_STEP_GAP_MS = 380;
+        const MAX_STEP_GAP_MS = 1100;
+
+        let sensorsEnabled = false;
+        let entranceSelected = false;
+        let stepTrackingActive = false;
+        let routeComplete = false;
+        let stepCount = 0;
+        let routeProgress = 0;
+        let smoothedMagnitude = null;
+        let previousAboveThreshold = false;
+        let lastPeakTime = 0;
+
+        const stepCountDisplay =
+            document.getElementById("step-count");
+        const stepStatus =
+            document.getElementById("step-status");
+
+        // Move the blue marker to a point on the existing route.
+        function updateStudentMarker() {
+            const mapDocument = navigationMap.contentDocument;
+            const marker =
+                mapDocument?.getElementById("student-position");
+            const routeLine =
+                mapDocument?.querySelector("#navigation-route polyline");
+
+            if (!marker || !routeLine) {
+                return false;
+            }
+
+            const totalLength = routeLine.getTotalLength();
+            if (totalLength <= 0) return false;
+
+            routeProgress = Math.min(routeProgress, totalLength);
+            const point = routeLine.getPointAtLength(routeProgress);
+
+            marker.setAttribute(
+                "transform",
+                `translate(${point.x} ${point.y})`
+            );
+
+            return true;
+        }
+
+        // Start automatically once both conditions are met:
+        // entrance selected AND motion sensor access granted.
+        function tryStartStepTracking() {
+            if (!entranceSelected || routeComplete || stepTrackingActive) {
+                return;
+            }
+
+            if (building !== "egitim-sarayi" ||
+                room?.trim() !== "101") {
+                stepStatus.textContent =
+                    "Automatic tracking is currently available only for Classroom 101.";
+                return;
+            }
+
+            if (!sensorsEnabled) {
+                stepStatus.textContent =
+                    "Tap Check Sensor Support to enable phone sensors.";
+                return;
+            }
+
+            if (!motionReceived) {
+                stepStatus.textContent =
+                    "Waiting for live motion readings from your phone...";
+                return;
+            }
+
+            if (!updateStudentMarker()) {
+                stepStatus.textContent =
+                    "Waiting for the Classroom 101 route to load...";
+                return;
+            }
+
+            stepTrackingActive = true;
+            smoothedMagnitude = null;
+            previousAboveThreshold = false;
+            lastPeakTime = 0;
+
+            stepStatus.textContent =
+                "Step tracking: Active. Walk while holding your phone in front of you.";
+
+            document.getElementById("tracking-method").textContent =
+                "Tracking method: Experimental step-based route estimate";
+        }
+
+        function advanceOnDetectedStep() {
+            const mapDocument = navigationMap.contentDocument;
+            const routeLine =
+                mapDocument?.querySelector("#navigation-route polyline");
+
+            if (!routeLine) return;
+
+            const totalLength = routeLine.getTotalLength();
+            if (totalLength <= 0) return;
+
+            routeProgress = Math.min(
+                routeProgress + SVG_UNITS_PER_STEP,
+                totalLength
+            );
+
+            if (!updateStudentMarker()) return;
+
+            stepCount++;
+            stepCountDisplay.textContent =
+                `Steps detected: ${stepCount}`;
+
+            const progressPercent = Math.round(
+                100 * routeProgress / totalLength
+            );
+
+            currentInstruction.textContent =
+                `Experimental route progress: ${progressPercent}%. ` +
+                "This is a step-based estimate, not a verified location.";
+
+            if (routeProgress >= totalLength) {
+                routeComplete = true;
+                stepTrackingActive = false;
+                stepStatus.textContent =
+                    "Estimated route end reached. Actual arrival is not confirmed.";
+                currentInstruction.textContent =
+                    "Estimated route end reached. Check your surroundings " +
+                    "to confirm you are at Classroom 101.";
+            }
+        }
+
+        // Detect repeated walking-like peaks rather than counting
+        // every acceleration spike. Rhythmic shaking can STILL
+        // cause false positives; field calibration is required.
+        function detectStep(acceleration) {
+            if (!stepTrackingActive) return;
+
+            const magnitude = Math.hypot(
+                acceleration.x,
+                acceleration.y,
+                acceleration.z
+            );
+
+            if (smoothedMagnitude === null) {
+                smoothedMagnitude = magnitude;
+                return;
+            }
+
+            smoothedMagnitude =
+                0.9 * smoothedMagnitude + 0.1 * magnitude;
+
+            const movement = magnitude - smoothedMagnitude;
+            const aboveThreshold = movement > STEP_THRESHOLD;
+            const now = performance.now();
+
+            if (aboveThreshold && !previousAboveThreshold) {
+                const gap = now - lastPeakTime;
+
+                // Two peaks with a walking-like interval are needed
+                // before the first step is accepted.
+                if (gap >= MIN_STEP_GAP_MS &&
+                    gap <= MAX_STEP_GAP_MS) {
+                    advanceOnDetectedStep();
+                }
+
+                lastPeakTime = now;
+            }
+
+            previousAboveThreshold = aboveThreshold;
+        }
+
+
+            // Request sensor access on iPhone
+            checkSensorsButton.addEventListener("click", async function () {
+
+                if (!window.isSecureContext) {
+                    sensorStatus.textContent =
+                        "HTTPS is required for sensor access.";
+                    return;
+                }
+
+                if (!("DeviceMotionEvent" in window) ||
+                    !("DeviceOrientationEvent" in window)) {
+
+                    sensorStatus.textContent =
+                        "Required sensor APIs are unavailable.";
+                    return;
+                }
+
+                try {
+                    const permissionRequests = [];
+
+                    // Request motion permission if required
+                    if (typeof DeviceMotionEvent.requestPermission === "function") {
+                        permissionRequests.push(
+                            DeviceMotionEvent.requestPermission()
+                        );
+                    }
+
+                    // Request orientation permission if required
+                    if (typeof DeviceOrientationEvent.requestPermission === "function") {
+                        permissionRequests.push(
+                            DeviceOrientationEvent.requestPermission()
+                        );
+                    }
+
+                    const results = await Promise.all(permissionRequests);
+
+                    if (results.some(result => result !== "granted")) {
+                        sensorStatus.textContent =
+                            "Sensor permission was denied.";
+                        return;
+                    }
+
+                    sensorsEnabled = true;
+                    sensorStatus.textContent =
+                        "Sensor access permitted. Waiting for live readings.";
+
+                    updateSensorReadings();
+                    tryStartStepTracking();
+
+                } catch (error) {
+                    sensorStatus.textContent =
+                        "Unable to access sensors: " + error.message;
+                }
+
+            });
+
+
+            // Listen for actual motion readings
+            window.addEventListener("devicemotion", function (event) {
+
+                const acceleration = event.accelerationIncludingGravity;
+
+                if (acceleration &&
+                    Number.isFinite(acceleration.x) &&
+                    Number.isFinite(acceleration.y) &&
+                    Number.isFinite(acceleration.z)) {
+
+                    motionReceived = true;
+
+                    accelerationData.textContent =
+                        `Acceleration — X: ${acceleration.x.toFixed(2)}, ` +
+                        `Y: ${acceleration.y.toFixed(2)}, ` +
+                        `Z: ${acceleration.z.toFixed(2)} m/s²`;
+
+                    updateSensorReadings();
+                    tryStartStepTracking();
+                    detectStep(acceleration);
+                }
+        });
+
+        // Listen for actual orientation readings
+        window.addEventListener("deviceorientation", function (event) {
+
+            if (Number.isFinite(event.alpha) &&
+                Number.isFinite(event.beta) &&
+                Number.isFinite(event.gamma)) {
+
+                orientationReceived = true;
+
+                orientationData.textContent =
+                    `Orientation — Alpha: ${event.alpha.toFixed(1)}°, ` +
+                    `Beta: ${event.beta.toFixed(1)}°, ` +
+                    `Gamma: ${event.gamma.toFixed(1)}°`;
+
+                updateSensorReadings();
+            }
+        });
+
+        // Update the sensor status message
+        function updateSensorReadings() {
+
+            if (motionReceived && orientationReceived) {
+                sensorStatus.textContent =
+                    "Live motion and orientation readings detected!";
+
+            } else if (motionReceived) {
+                sensorStatus.textContent =
+                    "Motion readings detected. Waiting for orientation.";
+
+            } else if (orientationReceived) {
+                sensorStatus.textContent =
+                    "Orientation readings detected. Waiting for motion.";
+            }
+        }
+
+        // Automatically locate the destination classroom
+
+        const navigationMap =
+            document.getElementById("navigation-floor-map");
+
+        const navigationFloor =
+            document.getElementById("navigation-floor");
+
+        const currentInstruction =
+            document.getElementById("current-instruction");
+
+        const floorNames = [
+            "Ground Floor",
+            "First Floor",
+            "Second Floor",
+            "Third Floor"
+        ];
+
+        async function findDestinationClassroom() {
+
+            if (building !== "egitim-sarayi" || !room) {
+                return;
+            }
+
+            const roomNumber = room.trim()
+                .replace(/^(classroom|derslik)\s*/i, "");
+
+            if (!/^\d+[a-z]?$/i.test(roomNumber)) {
+                currentInstruction.textContent =
+                    "Please enter a valid classroom number.";
+                return;
+            }
+
+            currentInstruction.textContent =
+                "Searching for your classroom...";
+
+            try {
+                for (let floor = 0; floor < 4; floor++) {
+
+                    const response = await fetch(
+                        `maps/egitim-sarayi/floor-${floor}.svg`
+                    );
+
+                    if (!response.ok) {
+                        throw new Error("Unable to load floor map");
+                    }
+
+                    const svgText = await response.text();
+
+                    const svgDocument = new DOMParser()
+                        .parseFromString(svgText, "image/svg+xml");
+
+                    if (svgDocument.querySelector("parsererror")) {
+                        throw new Error("Invalid floor map");
+                    }
+
+                    const rooms = svgDocument.querySelectorAll(
+                        "[data-room-id][data-label]"
+                    );
+
+                    const destination = Array.from(rooms).find(
+                        element => {
+                            const label = element
+                                .getAttribute("data-label")
+                                .replace(/\s+/g, " ")
+                                .trim()
+                                .toLocaleUpperCase("tr-TR");
+
+                            return label ===
+                                `DERSLİK ${roomNumber.toLocaleUpperCase("tr-TR")}`;
+                        }
+                    );
+
+                    if (destination) {
+
+                        const destinationId =
+                            destination.getAttribute("data-room-id");
+
+                        navigationFloor.textContent =
+                            floorNames[floor];
+
+                        destinationName.textContent =
+                            `Eğitim Sarayı - Classroom ${roomNumber}`;
+
+                        currentInstruction.textContent =
+                            "Destination located. Route not yet available.";
+
+                        // Highlight the classroom when the SVG loads
+                        function highlightDestination() {
+                            const mapDocument =
+                                navigationMap.contentDocument;
+
+                            if (!mapDocument) return;
+
+                            const selectedRoom =
+                                mapDocument.getElementById(destinationId);
+
+                            if (selectedRoom) {
+                                selectedRoom.style.fill = "#f6c653";
+                                selectedRoom.style.fillOpacity = "0.85";
+                                selectedRoom.style.stroke = "#aa6b00";
+                                selectedRoom.style.strokeWidth = "4";
+                            }
+
+                            // Draw a provisional route to Classroom 101
+                            if (floor === 0 && roomNumber === "101") {
+
+                                const svgRoot = mapDocument.documentElement;
+                                const svgNS = "http://www.w3.org/2000/svg";
+
+                                // Remove an existing route before drawing again
+                                svgRoot.querySelector("#navigation-route")?.remove();
+
+                                const routeGroup =
+                                    mapDocument.createElementNS(svgNS, "g");
+
+                                routeGroup.setAttribute(
+                                    "id", "navigation-route"
+                                );
+
+                                routeGroup.style.display =
+                                    document.getElementById("select-entrance").disabled
+                                        ? ""
+                                        : "none";
+
+                                routeGroup.setAttribute(
+                                    "pointer-events", "none"
+                                );
+
+                                const route =
+                                    mapDocument.createElementNS(svgNS, "polyline");
+
+                                route.setAttribute(
+                                    "points",
+                                    "158,283 230,340 320,430 377,440 445,420 580,420 580,397"
+                                );
+
+                                route.setAttribute("fill", "none");
+                                route.setAttribute("stroke", "#1477e6");
+                                route.setAttribute("stroke-width", "6");
+                                route.setAttribute("stroke-linecap", "round");
+                                route.setAttribute("stroke-linejoin", "round");
+                                route.setAttribute("stroke-dasharray", "12 7");
+
+                                routeGroup.appendChild(route);
+
+                                // Blue circle: starting point
+                                const start =
+                                    mapDocument.createElementNS(svgNS, "circle");
+
+                                start.setAttribute("cx", "158");
+                                start.setAttribute("cy", "283");
+                                start.setAttribute("r", "10");
+                                start.setAttribute("fill", "#1477e6");
+                                start.setAttribute("stroke", "white");
+                                start.setAttribute("stroke-width", "3");
+
+                                routeGroup.appendChild(start);
+
+                                // Orange circle: destination doorway
+                                const destination =
+                                    mapDocument.createElementNS(svgNS, "circle");
+
+                                destination.setAttribute("cx", "580");
+                                destination.setAttribute("cy", "397");
+                                destination.setAttribute("r", "9");
+                                destination.setAttribute("fill", "#f6c653");
+                                destination.setAttribute("stroke", "#aa6b00");
+                                destination.setAttribute("stroke-width", "3");
+
+                                routeGroup.appendChild(destination);
+
+                                // Student's estimated position marker
+                                const studentMarker =
+                                    mapDocument.createElementNS(svgNS, "g");
+
+                                studentMarker.setAttribute(
+                                    "id", "student-position"
+                                );
+
+                                // Initial position: Main Entrance
+                                studentMarker.setAttribute(
+                                    "transform", "translate(158 283)"
+                                );
+
+                                // Transparent blue accuracy halo
+                                const studentHalo =
+                                    mapDocument.createElementNS(svgNS, "circle");
+
+                                studentHalo.setAttribute("r", "20");
+                                studentHalo.setAttribute("fill", "#1477e6");
+                                studentHalo.setAttribute("opacity", "0.2");
+
+                                studentMarker.appendChild(studentHalo);
+
+                                // Blue position circle
+                                const studentCircle =
+                                    mapDocument.createElementNS(svgNS, "circle");
+
+                                studentCircle.setAttribute("r", "12");
+                                studentCircle.setAttribute("fill", "#1477e6");
+                                studentCircle.setAttribute("stroke", "white");
+                                studentCircle.setAttribute("stroke-width", "3");
+
+                                studentMarker.appendChild(studentCircle);
+
+                                // White directional arrow
+                                const studentArrow =
+                                    mapDocument.createElementNS(svgNS, "path");
+
+                                studentArrow.setAttribute(
+                                    "d", "M 0 -9 L 6 7 L 0 3 L -6 7 Z"
+                                );
+
+                                studentArrow.setAttribute("fill", "white");
+
+                                studentMarker.appendChild(studentArrow);
+
+                                // Add the marker above the route
+                                routeGroup.appendChild(studentMarker);
+
+                                svgRoot.appendChild(routeGroup);
+
+                                // Restore the marker if the SVG reloads.
+                                updateStudentMarker();
+                                tryStartStepTracking();
+                            }
+
+                        }
+
+                        navigationMap.addEventListener(
+                            "load",
+                            highlightDestination,
+                            { once: true }
+                        );
+
+                        navigationMap.data =
+                            `maps/egitim-sarayi/floor-${floor}.svg`;
+
+                        // Also handle an already-loaded map
+                        if (navigationMap.contentDocument?.URL.endsWith(
+                            `floor-${floor}.svg`
+                        )) {
+                            highlightDestination();
+                        }
+
+                        return;
+                    }
+                }
+
+                currentInstruction.textContent =
+                    "Classroom not found in the available floor maps.";
+
+            } catch (error) {
+                currentInstruction.textContent =
+                    "Unable to locate classroom. Please try again.";
+
+                console.error(error);
+            }
+        }
+
+        // Locate the classroom when the page opens
+        findDestinationClassroom();
+
+
+        // Allow students to select the main entrance
+        // as their navigation starting point
+
+        const selectEntranceButton =
+            document.getElementById("select-entrance");
+
+        selectEntranceButton.addEventListener("click", function () {
+
+            document.getElementById("location-status-text")
+                .textContent =
+                "Starting point selected: Entrance Terrace";
+
+            document.getElementById("tracking-method")
+                .textContent =
+                "Location method: Manual selection (not live tracking)";
+
+            selectEntranceButton.textContent =
+                "Main Entrance Selected";
+
+            selectEntranceButton.disabled = true;
+            entranceSelected = true;
+
+            // Show the route after selecting the entrance
+            const visibleRoute = document
+                .getElementById("navigation-floor-map")
+                .contentDocument
+                ?.getElementById("navigation-route");
+
+
+            if (visibleRoute) {
+                visibleRoute.style.display = "";
+
+                // Show provisional walking instructions
+                document.getElementById("current-instruction")
+                    .textContent =
+                    "Route preview: Enter through the main entrance, " +
+                    "continue through the entrance hall toward the " +
+                    "interior hall, and follow the blue route toward " +
+                    "Classroom 101. Doorway connections still need verification.";
+            }
+
+            // No separate Start Step Test button is needed.
+            // Sensor-based tracking starts when access and route are ready.
+            tryStartStepTracking();
+
+        });
+
+    </script>
+
+
+</body>
+</html>
