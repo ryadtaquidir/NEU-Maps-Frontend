@@ -1,0 +1,1606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Eğitim Sarayı | NEU Maps</title>
+    <link rel="stylesheet" href="css/style.css">
+    <style>
+        /* Styles specific to the corrected floor-plan viewer */
+        .map-container { width: 100%; max-width: 1200px; margin: 1rem auto; }
+        .map-container .floor-map { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; border: 1px solid #d7e0e6; border-radius: 8px; background: #fff; }
+        .floor-container { display: flex; flex-wrap: wrap; gap: .65rem; margin: 1rem 0; }
+        .floor-btn { cursor: pointer; }
+        .floor-btn.active-floor { background: #163a70; color: #fff; border-color: #163a70; }
+        .classroom-selection form { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; margin: .8rem 0; }
+        .classroom-selection input[type="text"] { padding: .65rem; min-width: 180px; max-width: 100%; }
+        .classroom-selection button { cursor: pointer; }
+        .map-notice { color: #475569; line-height: 1.5; }
+        .room-list { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .8rem; }
+        .room-list .room-item { display: inline-flex; flex-direction: column; gap: .2rem; text-align: left; cursor: pointer; }
+        .room-list .room-item.selected-room { outline: 3px solid #1477e6; outline-offset: 2px; }
+        .room-list .room-item small { display: block; }
+        .search-result { min-height: 1.5rem; margin: .6rem 0; }
+        .map-status { margin: .4rem 0 1rem; color: #475569; }
+        .room-item:focus-visible, .floor-btn:focus-visible { outline: 3px solid #1477e6; outline-offset: 3px; }
+        .map-container .floor-map { touch-action: pan-y; }
+        .selected-room-detail { font-weight: 600; color: #163a70; }
+
+
+        /* QR checkpoint locations and QR-link positioning. */
+        .checkpoint-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .8rem; margin: .9rem 0; }
+        .checkpoint-controls label { display: inline-flex; align-items: center; gap: .45rem; cursor: pointer; }
+        .checkpoint-controls input { width: 1.1rem; height: 1.1rem; }
+        .checkpoint-list { display: flex; flex-wrap: wrap; gap: .55rem; margin: .7rem 0 1rem; }
+        .checkpoint-item { text-align: left; display: inline-flex; flex-direction: column; gap: .2rem; cursor: pointer; padding: .5rem .65rem; }
+        .checkpoint-item small { display: block; }
+        .checkpoint-item.selected-checkpoint { outline: 3px solid #1477e6; outline-offset: 2px; }
+        .checkpoint-item:focus-visible { outline: 3px solid #1477e6; outline-offset: 3px; }
+        .checkpoint-status { min-height: 1.5rem; margin: .5rem 0; color: #163a70; font-weight: 600; }
+        .checkpoint-notice { color: #475569; line-height: 1.5; }
+        .position-panel { margin: .8rem 0 1rem; padding: .85rem 1rem; border: 1px solid #bdd7d1; border-radius: 8px; background: #f2faf7; }
+        .position-panel h3 { margin: 0 0 .4rem; }
+        .position-status { margin: .4rem 0 .7rem; color: #115e59; line-height: 1.5; }
+        .position-actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+        .position-actions button { cursor: pointer; }
+        .position-actions button:disabled { cursor: not-allowed; opacity: .55; }
+        .position-explainer { font-size: .92rem; color: #475569; line-height: 1.5; }
+        .clear-destination { margin-left: .5rem; cursor: pointer; }
+
+    </style>
+</head>
+<body>
+    <header>
+        <nav class="navbar">
+            <h1 class="logo">NEU Maps</h1>
+            <div class="nav-links">
+                <a href="index.html">Home</a>
+                <a href="buildings.html">Buildings</a>
+            </div>
+        </nav>
+    </header>
+
+    <main>
+        <section class="building-details">
+            <h2>Eğitim Sarayı</h2>
+            <p>Faculty of Education — Corrected floor plans</p>
+
+            <div class="classroom-selection">
+                <h3>Find and Highlight a Room</h3>
+                <p>Enter a room code, such as <strong>ES-0-D01</strong> or <strong>11-H320</strong>.</p>
+                <form id="room-search-form">
+                    <label for="classroom">Room code:</label>
+                    <input type="text" id="classroom" name="room"
+                           placeholder="e.g. ES-1-D03" autocomplete="off" required>
+                    <button type="submit">Find &amp; Highlight</button>
+                </form>
+                <p id="search-result" class="search-result" role="status" aria-live="polite"></p>
+                <button type="button" id="clear-destination" class="clear-destination">Clear saved destination</button>
+                <p class="map-notice">Search or select a room to highlight its approximate area on the corrected plan. These overlays need final boundary verification; indoor routing is not yet available.</p>
+            </div>
+
+            <h3>Select a Floor</h3>
+            <div class="floor-container" role="group" aria-label="Choose a floor">
+                <button type="button" class="floor-btn" data-floor="0">Ground Floor</button>
+                <button type="button" class="floor-btn" data-floor="1">First Floor</button>
+                <button type="button" class="floor-btn" data-floor="2">Second Floor</button>
+                <button type="button" class="floor-btn" data-floor="3">Third Floor</button>
+            </div>
+
+            <div class="map-container">
+                <object id="floor-map" class="floor-map"
+                        data="maps/egitim-sarayi/floor-0.svg"
+                        type="image/svg+xml"
+                        aria-label="Corrected Ground Floor plan of Eğitim Sarayı">
+                    Floor plan could not be displayed. Please check the SVG file.
+                </object>
+            </div>
+            <p id="map-status" class="map-status" role="status" aria-live="polite">Loading Ground Floor plan...</p>
+
+
+            <section class="position-panel" aria-labelledby="position-heading">
+                <h3 id="position-heading">My QR Checkpoint Position</h3>
+                <p id="position-status" class="position-status" role="status" aria-live="polite">No checkpoint link opened yet. Scan a QR code with your phone camera, or test a checkpoint link.</p>
+                <div class="position-actions">
+                    <button type="button" id="show-my-position" disabled>Show my checkpoint on map</button>
+                </div>
+                <p class="position-explainer">The green YOU marker shows the position supplied by the latest recognized QR link. It is a checkpoint-based position, not continuous GPS or sensor tracking. Blue numbered markers are planned QR locations.</p>
+            </section>
+
+            <section class="checkpoint-section" aria-labelledby="checkpoint-heading">
+                <h3 id="checkpoint-heading">QR Checkpoint Locations</h3>
+                <p class="checkpoint-notice">Blue numbered markers show the 20 planned QR locations. Positions are approximate and must be verified on site. Scanning a QR code with the phone camera opens a checkpoint link and sets a known map position. Live movement tracking is not yet connected.</p>
+                <div class="checkpoint-controls">
+                    <label for="show-qr-markers"><input id="show-qr-markers" type="checkbox" checked> Show QR markers on map</label>
+                    <span id="checkpoint-count"></span>
+                </div>
+                <p id="checkpoint-status" class="checkpoint-status" role="status" aria-live="polite">Select a blue marker or checkpoint below to view its location.</p>
+                <div id="checkpoint-list" class="checkpoint-list" aria-label="Checkpoints on selected floor"></div>
+            </section>
+
+            <div class="floor-rooms">
+                <h3>Room Directory</h3>
+                <p id="floor-room-count">Loading directory...</p>
+                <div id="room-list" class="room-list"></div>
+                <p class="map-notice">Select a room code to highlight its approximate area on the map. You can also tap a room directly on the map. Not all spaces are digitized yet.</p>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        "use strict";
+        // Approximate room overlay coordinates measured against the verified
+        // 1408x1056 plan previews. They are NOT measured survey boundaries.
+        // The source SVGs have a 1600x1200 viewBox; a group scale maps between them.
+        const roomsByFloor = {
+            "0": [
+                        {
+                                    "code": "ES-0-DORANA",
+                                    "name": "Dorana Tourism",
+                                    "box": [366, 554, 51, 70]
+                        },
+                        {
+                                    "code": "ES-0-SERGI",
+                                    "name": "Sergi Salonu - Exhibition Hall",
+                                    "box": [366, 624, 101, 103]
+                        },
+                        {
+                                    "code": "ES-0-OFFICE01",
+                                    "name": "Dr. İlyas Abdullin",
+                                    "box": [169, 628, 52, 48]
+                        },
+                        {
+                                    "code": "ES-0-OFFICE02",
+                                    "name": "Uz. İrada Melikova",
+                                    "box": [169, 676, 52, 50]
+                        },
+                        {
+                                    "code": "ES-0-OFFICE03",
+                                    "name": "Lale Langal",
+                                    "box": [169, 726, 52, 50]
+                        },
+                        {
+                                    "code": "ES-0-OFFICE04",
+                                    "name": "Öğr. Gör. İmge Dinçer",
+                                    "box": [169, 776, 52, 49]
+                        },
+                        {
+                                    "code": "ES-0-STUDIO01",
+                                    "name": "Stüdyo 1",
+                                    "box": [271, 892, 49, 35]
+                        },
+                        {
+                                    "code": "ES-0-STUDIO02",
+                                    "name": "Stüdyo 2",
+                                    "box": [221, 892, 50, 35]
+                        },
+                        {
+                                    "code": "ES-0-STUDIO03",
+                                    "name": "Stüdyo 3",
+                                    "box": [169, 876, 52, 51]
+                        },
+                        {
+                                    "code": "ES-0-STUDIO04",
+                                    "name": "Stüdyo 4",
+                                    "box": [169, 825, 52, 51]
+                        },
+                        {
+                                    "code": "ES-0-STUDIO05",
+                                    "name": "Stüdyo 5",
+                                    "box": [221, 825, 46, 35]
+                        },
+                        {
+                                    "code": "ES-0-STUDIO06",
+                                    "name": "Stüdyo 6",
+                                    "box": [267, 825, 31, 35]
+                        },
+                        {
+                                    "code": "ES-0-D01",
+                                    "name": "Classroom",
+                                    "box": [
+                                                564,
+                                                328,
+                                                95,
+                                                99
+                                    ]
+                        },
+                        {
+                                    "code": "ES-0-D02",
+                                    "name": "Classroom",
+                                    "box": [
+                                                660,
+                                                328,
+                                                104,
+                                                99
+                                    ]
+                        },
+                        {
+                                    "code": "ES-0-D03",
+                                    "name": "Classroom",
+                                    "box": [
+                                                822,
+                                                474,
+                                                192,
+                                                97
+                                    ]
+                        },
+                        {
+                                    "code": "ES-0-D04",
+                                    "name": "Classroom",
+                                    "box": [
+                                                822,
+                                                324,
+                                                145,
+                                                99
+                                    ]
+                        },
+                        {
+                                    "code": "ES-0-D05",
+                                    "name": "Classroom",
+                                    "box": [
+                                                1074,
+                                                474,
+                                                187,
+                                                97
+                                    ]
+                        },
+                        {
+                                    "code": "ES-0-D06",
+                                    "name": "Classroom",
+                                    "box": [
+                                                968,
+                                                324,
+                                                149,
+                                                99
+                                    ]
+                        },
+                        {
+                                    "code": "ES-0-D07",
+                                    "name": "Classroom",
+                                    "box": [
+                                                1118,
+                                                324,
+                                                82,
+                                                99
+                                    ]
+                        },
+                        {
+                                    "code": "ES-0-D08",
+                                    "name": "Classroom",
+                                    "box": [
+                                                1201,
+                                                324,
+                                                100,
+                                                99
+                                    ]
+                        },
+                        {
+                                    "code": "ES-0-D09",
+                                    "name": "Classroom",
+                                    "box": [
+                                                662,
+                                                475,
+                                                102,
+                                                145
+                                    ]
+                        },
+                        {
+                                    "code": "ES-0-D10",
+                                    "name": "Classroom",
+                                    "box": [
+                                                619,
+                                                622,
+                                                144,
+                                                99
+                                    ]
+                        },
+                        {
+                                    "code": "ES-0-D11",
+                                    "name": "Classroom",
+                                    "box": [
+                                                470,
+                                                777,
+                                                99,
+                                                149
+                                    ]
+                        },
+                        {
+                                    "code": "ES-0-D12",
+                                    "name": "Classroom",
+                                    "box": [
+                                                320,
+                                                825,
+                                                149,
+                                                102
+                                    ]
+                        },
+                        {
+                                    "code": "11-D02",
+                                    "name": "Classroom",
+                                    "box": [
+                                                467,
+                                                328,
+                                                95,
+                                                99
+                                    ]
+                        },
+                        {
+                                    "code": "ES-0-PRINT-CENTRE",
+                                    "name": "Digital Printing and Photocopy Centre",
+                                    "box": [
+                                                370,
+                                                330,
+                                                94,
+                                                95
+                                    ]
+                        }
+            ],
+            "1": [
+                        {
+                                    "code": "ES-1-D01",
+                                    "name": "Classroom",
+                                    "box": [
+                                                566,
+                                                374,
+                                                92,
+                                                96
+                                    ]
+                        },
+                        {
+                                    "code": "ES-1-D02",
+                                    "name": "Classroom",
+                                    "box": [
+                                                660,
+                                                374,
+                                                94,
+                                                96
+                                    ]
+                        },
+                        {
+                                    "code": "ES-1-D03",
+                                    "name": "Classroom",
+                                    "box": [
+                                                816,
+                                                510,
+                                                176,
+                                                94
+                                    ]
+                        },
+                        {
+                                    "code": "ES-1-D04",
+                                    "name": "Classroom",
+                                    "box": [
+                                                812,
+                                                370,
+                                                130,
+                                                94
+                                    ]
+                        },
+                        {
+                                    "code": "ES-1-D05",
+                                    "name": "Classroom",
+                                    "box": [
+                                                1047,
+                                                510,
+                                                155,
+                                                94
+                                    ]
+                        },
+                        {
+                                    "code": "ES-1-D06",
+                                    "name": "Classroom",
+                                    "box": [
+                                                943,
+                                                370,
+                                                135,
+                                                94
+                                    ]
+                        },
+                        {
+                                    "code": "ES-1-D07",
+                                    "name": "Classroom",
+                                    "box": [
+                                                1080,
+                                                370,
+                                                86,
+                                                94
+                                    ]
+                        },
+                        {
+                                    "code": "ES-1-D08",
+                                    "name": "Classroom",
+                                    "box": [
+                                                1168,
+                                                370,
+                                                82,
+                                                94
+                                    ]
+                        },
+                        {
+                                    "code": "ES-1-D09",
+                                    "name": "Classroom",
+                                    "box": [
+                                                662,
+                                                512,
+                                                99,
+                                                143
+                                    ]
+                        },
+                        {
+                                    "code": "ES-1-D10",
+                                    "name": "Classroom",
+                                    "box": [
+                                                621,
+                                                657,
+                                                140,
+                                                96
+                                    ]
+                        },
+                        {
+                                    "code": "ES-1-D11",
+                                    "name": "Classroom",
+                                    "box": [
+                                                480,
+                                                805,
+                                                95,
+                                                159
+                                    ]
+                        },
+                        {
+                                    "code": "ES-1-D12",
+                                    "name": "Classroom",
+                                    "box": [
+                                                335,
+                                                863,
+                                                143,
+                                                101
+                                    ]
+                        },
+                        {
+                                    "code": "ES-1-D13",
+                                    "name": "Classroom",
+                                    "box": [
+                                                182,
+                                                863,
+                                                151,
+                                                101
+                                    ]
+                        },
+                        {
+                                    "code": "ES-1-D14",
+                                    "name": "Classroom",
+                                    "box": [
+                                                186,
+                                                764,
+                                                103,
+                                                98
+                                    ]
+                        },
+                        {
+                                    "code": "ES-1-D15",
+                                    "name": "Classroom",
+                                    "box": [
+                                                186,
+                                                668,
+                                                103,
+                                                95
+                                    ]
+                        }
+            ],
+            "2": [
+                        {
+                                    "code": "ES-2-D01",
+                                    "name": "Classroom",
+                                    "box": [
+                                                561,
+                                                318,
+                                                93,
+                                                94
+                                    ]
+                        },
+                        {
+                                    "code": "ES-2-D02",
+                                    "name": "Classroom",
+                                    "box": [
+                                                655,
+                                                318,
+                                                97,
+                                                94
+                                    ]
+                        },
+                        {
+                                    "code": "ES-2-D03",
+                                    "name": "Classroom",
+                                    "box": [
+                                                808,
+                                                318,
+                                                131,
+                                                94
+                                    ]
+                        },
+                        {
+                                    "code": "ES-2-D04",
+                                    "name": "Classroom",
+                                    "box": [
+                                                940,
+                                                318,
+                                                142,
+                                                94
+                                    ]
+                        },
+                        {
+                                    "code": "ES-2-D05",
+                                    "name": "Classroom",
+                                    "box": [
+                                                1083,
+                                                318,
+                                                90,
+                                                94
+                                    ]
+                        },
+                        {
+                                    "code": "ES-2-D06",
+                                    "name": "Classroom",
+                                    "box": [
+                                                465,
+                                                753,
+                                                97,
+                                                148
+                                    ]
+                        },
+                        {
+                                    "code": "ES-2-D07",
+                                    "name": "Classroom",
+                                    "box": [
+                                                319,
+                                                800,
+                                                144,
+                                                101
+                                    ]
+                        },
+                        {
+                                    "code": "ES-2-D08",
+                                    "name": "Classroom",
+                                    "box": [
+                                                174,
+                                                603,
+                                                99,
+                                                97
+                                    ]
+                        },
+                        {
+                                    "code": "ES-2-D09",
+                                    "name": "Classroom",
+                                    "box": [
+                                                375,
+                                                318,
+                                                92,
+                                                160
+                                    ]
+                        },
+                        {
+                                    "code": "ES-2-D10",
+                                    "name": "Classroom",
+                                    "box": [
+                                                1174,
+                                                318,
+                                                91,
+                                                94
+                                    ]
+                        },
+                        {
+                                    "code": "ES-2-D11",
+                                    "name": "Classroom",
+                                    "box": [
+                                                1186,
+                                                456,
+                                                78,
+                                                50
+                                    ]
+                        },
+                        {
+                                    "code": "ES-2-D12",
+                                    "name": "Classroom",
+                                    "box": [
+                                                1049,
+                                                456,
+                                                136,
+                                                97
+                                    ]
+                        },
+                        {
+                                    "code": "ES-2-D13",
+                                    "name": "Classroom",
+                                    "box": [
+                                                180,
+                                                507,
+                                                194,
+                                                94
+                                    ]
+                        },
+                        {
+                                    "code": "ES-2-D14",
+                                    "name": "Classroom",
+                                    "box": [
+                                                612,
+                                                601,
+                                                141,
+                                                99
+                                    ]
+                        },
+                        {
+                                    "code": "ES-2-D15",
+                                    "name": "Classroom",
+                                    "box": [
+                                                656,
+                                                456,
+                                                97,
+                                                144
+                                    ]
+                        },
+                        {
+                                    "code": "ES-2-D16",
+                                    "name": "Assistants' room",
+                                    "box": [
+                                                167,
+                                                800,
+                                                151,
+                                                101
+                                    ]
+                        },
+                        {
+                                    "code": "ES-2-L04",
+                                    "name": "Laboratory",
+                                    "box": [
+                                                468,
+                                                318,
+                                                92,
+                                                94
+                                    ]
+                        },
+                        {
+                                    "code": "E.S.M.-02",
+                                    "name": "Computer laboratory",
+                                    "box": [
+                                                812,
+                                                456,
+                                                182,
+                                                97
+                                    ]
+                        },
+                        {
+                                    "code": "11-D220",
+                                    "name": "Health and Safety",
+                                    "box": [
+                                                168,
+                                                701,
+                                                105,
+                                                98
+                                    ]
+                        }
+            ],
+            "3": [
+                {
+                                    "code": "11-H31",
+                                    "name": "Office",
+                                    "box": [456, 278, 42, 44]
+                                },
+                                {
+                                    "code": "11-H32",
+                                    "name": "Environmental Education",
+                                    "box": [499, 278, 43, 44]
+                                },
+                                {
+                                    "code": "11-H33",
+                                    "name": "Educational Administration",
+                                    "box": [543, 278, 40, 44]
+                                },
+                                {
+                                    "code": "11-H34",
+                                    "name": "Mathematics and Science",
+                                    "box": [584, 278, 48, 44]
+                                },
+                                {
+                                    "code": "11-H35",
+                                    "name": "Educational Sciences",
+                                    "box": [633, 278, 40, 44]
+                                },
+                                {
+                                    "code": "11-H323",
+                                    "name": "Social Research Centre",
+                                    "box": [592, 344, 39, 61]
+                                },
+                                {
+                                    "code": "11-H324",
+                                    "name": "Office",
+                                    "box": [634, 352, 19, 53]
+                                },
+                        {
+                                    "code": "11-H39",
+                                    "name": "Lifelong Education",
+                                    "box": [670, 500, 49, 39]
+                                },
+                                {
+                                    "code": "11-H311",
+                                    "name": "Office",
+                                    "box": [588, 557, 42, 75]
+                                },
+                                {
+                                    "code": "11-H314",
+                                    "name": "Kitchen",
+                                    "box": [499, 565, 46, 67]
+                                },
+                        {
+                                    "code": "11-H320",
+                                    "name": "English Programme Coordinator",
+                                    "box": [
+                                                364,
+                                                278,
+                                                91,
+                                                86
+                                    ]
+                        },
+                        {
+                                    "code": "11-H319",
+                                    "name": "Administration Office",
+                                    "box": [
+                                                364,
+                                                365,
+                                                91,
+                                                62
+                                    ]
+                        },
+                        {
+                                    "code": "11-H318",
+                                    "name": "English Preparatory School",
+                                    "box": [
+                                                364,
+                                                428,
+                                                72,
+                                                52
+                                    ]
+                        },
+                        {
+                                    "code": "11-H317",
+                                    "name": "Preparatory School Director",
+                                    "box": [
+                                                364,
+                                                481,
+                                                91,
+                                                61
+                                    ]
+                        },
+                        {
+                                    "code": "11-H316",
+                                    "name": "Staff Room",
+                                    "box": [
+                                                364,
+                                                543,
+                                                91,
+                                                89
+                                    ]
+                        },
+                        {
+                                    "code": "11-H315",
+                                    "name": "Office",
+                                    "box": [
+                                                456,
+                                                565,
+                                                43,
+                                                67
+                                    ]
+                        },
+                        {
+                                    "code": "11-H310",
+                                    "name": "Staff Room",
+                                    "box": [
+                                                633,
+                                                543,
+                                                89,
+                                                89
+                                    ]
+                        },
+                        {
+                                    "code": "11-H321",
+                                    "name": "Shared Classrooms",
+                                    "box": [
+                                                500,
+                                                344,
+                                                43,
+                                                58
+                                    ]
+                        },
+                        {
+                                    "code": "11-H322",
+                                    "name": "Office",
+                                    "box": [
+                                                543,
+                                                344,
+                                                48,
+                                                23
+                                    ]
+                        },
+                        {
+                                    "code": "11-H326",
+                                    "name": "Office",
+                                    "box": [
+                                                601,
+                                                405,
+                                                52,
+                                                49
+                                    ]
+                        },
+                        {
+                                    "code": "11-H327",
+                                    "name": "Office",
+                                    "box": [
+                                                601,
+                                                455,
+                                                52,
+                                                43
+                                    ]
+                        },
+                        {
+                                    "code": "11-H328",
+                                    "name": "Office",
+                                    "box": [
+                                                776,
+                                                273,
+                                                41,
+                                                90
+                                    ]
+                        },
+                        {
+                                    "code": "11-H329",
+                                    "name": "Office",
+                                    "box": [
+                                                818,
+                                                273,
+                                                42,
+                                                90
+                                    ]
+                        },
+                        {
+                                    "code": "11-H330",
+                                    "name": "Art / Social Sciences",
+                                    "box": [
+                                                861,
+                                                273,
+                                                41,
+                                                90
+                                    ]
+                        },
+                        {
+                                    "code": "11-H331",
+                                    "name": "Office",
+                                    "box": [
+                                                903,
+                                                273,
+                                                41,
+                                                90
+                                    ]
+                        },
+                        {
+                                    "code": "11-H332",
+                                    "name": "Special Education",
+                                    "box": [
+                                                945,
+                                                273,
+                                                55,
+                                                90
+                                    ]
+                        },
+                        {
+                                    "code": "11-H333",
+                                    "name": "Acting Dean",
+                                    "box": [
+                                                1001,
+                                                273,
+                                                41,
+                                                90
+                                    ]
+                        },
+                        {
+                                    "code": "11-H334",
+                                    "name": "Faculty Secretariat",
+                                    "box": [
+                                                1043,
+                                                273,
+                                                81,
+                                                90
+                                    ]
+                        },
+                        {
+                                    "code": "11-H335",
+                                    "name": "Dean's Office",
+                                    "box": [
+                                                1125,
+                                                273,
+                                                84,
+                                                90
+                                    ]
+                        },
+                        {
+                                    "code": "11-H337",
+                                    "name": "Shared Classrooms",
+                                    "box": [
+                                                674,
+                                                406,
+                                                49,
+                                                46
+                                    ]
+                        },
+                        {
+                                    "code": "11-H338",
+                                    "name": "Office",
+                                    "box": [
+                                                674,
+                                                454,
+                                                49,
+                                                44
+                                    ]
+                        },
+                        {
+                                    "code": "11-H339",
+                                    "name": "Office",
+                                    "box": [
+                                                1043,
+                                                406,
+                                                43,
+                                                89
+                                    ]
+                        },
+                        {
+                                    "code": "11-H340",
+                                    "name": "Vice Dean",
+                                    "box": [
+                                                1001,
+                                                406,
+                                                41,
+                                                89
+                                    ]
+                        },
+                        {
+                                    "code": "11-H341",
+                                    "name": "Philosophy Group",
+                                    "box": [
+                                                903,
+                                                406,
+                                                42,
+                                                89
+                                    ]
+                        },
+                        {
+                                    "code": "11-H342",
+                                    "name": "Office",
+                                    "box": [
+                                                861,
+                                                406,
+                                                41,
+                                                89
+                                    ]
+                        },
+                        {
+                                    "code": "11-H343",
+                                    "name": "Office",
+                                    "box": [
+                                                818,
+                                                406,
+                                                42,
+                                                89
+                                    ]
+                        },
+                        {
+                                    "code": "11-H344",
+                                    "name": "Office",
+                                    "box": [
+                                                776,
+                                                406,
+                                                41,
+                                                89
+                                    ]
+                        },
+                        {
+                                    "code": "11-H345",
+                                    "name": "Kitchen",
+                                    "box": [
+                                                724,
+                                                406,
+                                                51,
+                                                47
+                                    ]
+                        },
+                        {
+                                    "code": "11-H346",
+                                    "name": "Office",
+                                    "box": [
+                                                674,
+                                                278,
+                                                49,
+                                                86
+                                    ]
+                        }
+            ]
+};
+        const floorNames = ["Ground Floor", "First Floor", "Second Floor", "Third Floor"];
+        const floorButtons = document.querySelectorAll(".floor-btn");
+        const floorMap = document.getElementById("floor-map");
+        const mapStatus = document.getElementById("map-status");
+        const roomList = document.getElementById("room-list");
+        const roomCount = document.getElementById("floor-room-count");
+        const searchResult = document.getElementById("search-result");
+        const searchForm = document.getElementById("room-search-form");
+        const roomInput = document.getElementById("classroom");
+        const svgNS = "http://www.w3.org/2000/svg";
+
+        const normalizeCode = value => value.trim().toUpperCase()
+            .replace(/[–—]/g, "-").replace(/\s+/g, "")
+            .replace(/^(ES-[012]-D)(\d)$/, (_, prefix, digit) => `${prefix}0${digit}`);
+
+        const directory = new Map();
+        Object.entries(roomsByFloor).forEach(([floor, rooms]) => {
+            rooms.forEach(room => directory.set(normalizeCode(room.code), {
+                ...room, floor: Number(floor)
+            }));
+        });
+
+        let activeFloor = 0;
+        let selectedCode = null;
+        let loadSequence = 0;
+
+        // Coordinates measured from the blue dots on the user-annotated 1600x1200 floor plans.
+        // These are proposed mounting points, NOT verified physical coordinates.
+        const checkpointsByFloor = {
+    "0": [
+        {
+            "id": "G-QR01",
+            "floor": 0,
+            "x": 260.8,
+            "y": 337.4,
+            "description": "Main entrance"
+        },
+        {
+            "id": "G-QR02",
+            "floor": 0,
+            "x": 572.2,
+            "y": 548.2,
+            "description": "Central hall staircase"
+        },
+        {
+            "id": "G-QR03",
+            "floor": 0,
+            "x": 412.5,
+            "y": 749.8,
+            "description": "Staircase beside Sergi Salonu"
+        },
+        {
+            "id": "G-QR04",
+            "floor": 0,
+            "x": 382.5,
+            "y": 891.6,
+            "description": "Lower corridor near ES-0-D12"
+        },
+        {
+            "id": "G-QR05",
+            "floor": 0,
+            "x": 939.7,
+            "y": 479.9,
+            "description": "Upper corridor staircase near ES-0-D02"
+        },
+        {
+            "id": "G-QR06",
+            "floor": 0,
+            "x": 1137.8,
+            "y": 537.4,
+            "description": "Right corridor staircase near ES-0-D03"
+        }
+    ],
+    "1": [
+        {
+            "id": "F1-QR01",
+            "floor": 1,
+            "x": 573.8,
+            "y": 580.4,
+            "description": "Central hall staircase"
+        },
+        {
+            "id": "F1-QR02",
+            "floor": 1,
+            "x": 365.3,
+            "y": 802.9,
+            "description": "Lower-left staircase"
+        },
+        {
+            "id": "F1-QR03",
+            "floor": 1,
+            "x": 928.6,
+            "y": 527.4,
+            "description": "Upper corridor staircase"
+        },
+        {
+            "id": "F1-QR04",
+            "floor": 1,
+            "x": 1118.2,
+            "y": 573.0,
+            "description": "Right corridor staircase"
+        },
+        {
+            "id": "F1-QR05",
+            "floor": 1,
+            "x": 1372.6,
+            "y": 537.2,
+            "description": "Far-right end of corridor"
+        }
+    ],
+    "2": [
+        {
+            "id": "F2-QR01",
+            "floor": 2,
+            "x": 561.7,
+            "y": 630.6,
+            "description": "Central hall staircase"
+        },
+        {
+            "id": "F2-QR02",
+            "floor": 2,
+            "x": 351.9,
+            "y": 685.0,
+            "description": "Lower-left hall near staircase"
+        },
+        {
+            "id": "F2-QR03",
+            "floor": 2,
+            "x": 926.3,
+            "y": 469.4,
+            "description": "Upper corridor staircase"
+        },
+        {
+            "id": "F2-QR04",
+            "floor": 2,
+            "x": 1115.6,
+            "y": 510.7,
+            "description": "Right corridor staircase"
+        },
+        {
+            "id": "F2-QR05",
+            "floor": 2,
+            "x": 1431.6,
+            "y": 485.0,
+            "description": "Far-right end of corridor"
+        }
+    ],
+    "3": [
+        {
+            "id": "F3-QR01",
+            "floor": 3,
+            "x": 550.3,
+            "y": 564.6,
+            "description": "Large left staircase, upper checkpoint"
+        },
+        {
+            "id": "F3-QR02",
+            "floor": 3,
+            "x": 886.3,
+            "y": 414.1,
+            "description": "Upper corridor staircase"
+        },
+        {
+            "id": "F3-QR03",
+            "floor": 3,
+            "x": 1068.2,
+            "y": 458.4,
+            "description": "Right corridor staircase"
+        },
+        {
+            "id": "F3-QR04",
+            "floor": 3,
+            "x": 573.0,
+            "y": 610.0,
+            "description": "Additional checkpoint near large left staircase"
+        }
+    ]
+};
+        const checkpointDirectory = new Map(Object.values(checkpointsByFloor)
+            .flat().map(checkpoint => [checkpoint.id, checkpoint]));
+        const checkpointList = document.getElementById("checkpoint-list");
+        const checkpointCount = document.getElementById("checkpoint-count");
+        const checkpointStatus = document.getElementById("checkpoint-status");
+        const qrToggle = document.getElementById("show-qr-markers");
+        let selectedCheckpointId = null;
+        const positionStatus = document.getElementById("position-status");
+        const showMyPositionButton = document.getElementById("show-my-position");
+        const clearDestinationButton = document.getElementById("clear-destination");
+        const destinationStorageKey = "neu-maps-egitim-destination-v1";
+        let confirmedPosition = null;
+
+        function saveDestination(code) {
+            try { window.localStorage.setItem(destinationStorageKey, code); }
+            catch (error) { /* Browser may block local storage. QR positioning still works. */ }
+        }
+        function loadDestination() {
+            try { return window.localStorage.getItem(destinationStorageKey); }
+            catch (error) { return null; }
+        }
+        function forgetDestination() {
+            try { window.localStorage.removeItem(destinationStorageKey); }
+            catch (error) { /* No persistent destination to clear. */ }
+        }
+
+        function updatePositionStatus() {
+            if (!confirmedPosition) {
+                positionStatus.textContent = "No checkpoint link opened yet. Scan a QR code with your phone camera, or test a checkpoint link.";
+                showMyPositionButton.disabled = true;
+                return;
+            }
+            showMyPositionButton.disabled = false;
+            const location = `${confirmedPosition.id} — ${confirmedPosition.description}`;
+            positionStatus.textContent = confirmedPosition.floor === activeFloor
+                ? `Checkpoint link recognized: ${location}. Green YOU marker placed at this checkpoint on ${floorNames[confirmedPosition.floor]}. This is not live tracking.`
+                : `Last checkpoint link: ${location}, ${floorNames[confirmedPosition.floor]}. Select “Show my checkpoint on map” to view the green YOU marker.`;
+        }
+
+        function installPositionOverlay() {
+            const svgDocument = floorMap.contentDocument;
+            if (!svgDocument?.documentElement) return;
+            const svgRoot = svgDocument.documentElement;
+            svgRoot.querySelector("#neu-position-overlay")?.remove();
+            if (!confirmedPosition || confirmedPosition.floor !== activeFloor) return;
+            const currentUrl = svgDocument.URL || "";
+            if (!currentUrl.endsWith(`floor-${activeFloor}.svg`)) return;
+            const overlay = svgDocument.createElementNS(svgNS, "g");
+            overlay.id = "neu-position-overlay";
+            overlay.setAttribute("transform", `translate(${confirmedPosition.x} ${confirmedPosition.y})`);
+            overlay.setAttribute("pointer-events", "none");
+            const halo = svgDocument.createElementNS(svgNS, "circle");
+            halo.setAttribute("r", "29");
+            halo.setAttribute("fill", "#0f766e");
+            halo.setAttribute("fill-opacity", "0.16");
+            const circle = svgDocument.createElementNS(svgNS, "circle");
+            circle.setAttribute("r", "14");
+            circle.setAttribute("fill", "#0f766e");
+            circle.setAttribute("stroke", "white");
+            circle.setAttribute("stroke-width", "4");
+            const labelBack = svgDocument.createElementNS(svgNS, "rect");
+            labelBack.setAttribute("x", "-24");
+            labelBack.setAttribute("y", "-43");
+            labelBack.setAttribute("width", "48");
+            labelBack.setAttribute("height", "21");
+            labelBack.setAttribute("rx", "7");
+            labelBack.setAttribute("fill", "#115e59");
+            const label = svgDocument.createElementNS(svgNS, "text");
+            label.setAttribute("x", "0");
+            label.setAttribute("y", "-28");
+            label.setAttribute("font-size", "15");
+            label.setAttribute("font-family", "Arial, sans-serif");
+            label.setAttribute("font-weight", "bold");
+            label.setAttribute("text-anchor", "middle");
+            label.setAttribute("fill", "white");
+            label.textContent = "YOU";
+            const title = svgDocument.createElementNS(svgNS, "title");
+            title.textContent = `Position from QR link: ${confirmedPosition.id}`;
+            overlay.append(halo, circle, labelBack, label, title);
+            svgRoot.appendChild(overlay);
+        }
+
+        function applyCheckpointLink(rawId) {
+            const id = String(rawId || "").trim().toUpperCase();
+            const checkpoint = checkpointDirectory.get(id);
+            if (!checkpoint) {
+                confirmedPosition = null;
+                positionStatus.textContent = `Unrecognized checkpoint ID “${id || "(empty)"}”. No position has been set.`;
+                showMyPositionButton.disabled = true;
+                return;
+            }
+            confirmedPosition = checkpoint;
+            selectFloor(checkpoint.floor, selectedCode);
+            selectedCheckpointId = checkpoint.id;
+            updateSelectedCheckpoint();
+            updatePositionStatus();
+            installPositionOverlay();
+        }
+
+        showMyPositionButton.addEventListener("click", () => {
+            if (confirmedPosition) selectFloor(confirmedPosition.floor, selectedCode);
+        });
+        clearDestinationButton.addEventListener("click", () => {
+            selectedCode = null;
+            roomInput.value = "";
+            searchResult.textContent = "Saved destination cleared.";
+            searchResult.classList.remove("selected-room-detail");
+            forgetDestination();
+            updateSelectedRoom();
+        });
+
+
+        function updateCheckpointVisibility() {
+            const svgDocument = floorMap.contentDocument;
+            const overlay = svgDocument?.getElementById("neu-qr-checkpoints");
+            if (overlay) overlay.style.display = qrToggle.checked ? "" : "none";
+        }
+
+        function updateSelectedCheckpoint() {
+            document.querySelectorAll(".checkpoint-item").forEach(button => {
+                const selected = button.dataset.checkpointId === selectedCheckpointId;
+                button.classList.toggle("selected-checkpoint", selected);
+                button.setAttribute("aria-pressed", String(selected));
+            });
+            const svgDocument = floorMap.contentDocument;
+            const overlay = svgDocument?.getElementById("neu-qr-checkpoints");
+            if (!overlay || Number(overlay.dataset.floor) !== activeFloor) return;
+            overlay.querySelectorAll("[data-checkpoint-id]").forEach(marker => {
+                const selected = marker.getAttribute("data-checkpoint-id") === selectedCheckpointId;
+                const circle = marker.querySelector(".neu-qr-visible-circle");
+                if (circle) {
+                    circle.setAttribute("fill", selected ? "#f59e0b" : "#1477e6");
+                    circle.setAttribute("stroke-width", selected ? "5" : "3");
+                }
+                marker.setAttribute("aria-pressed", String(selected));
+            });
+        }
+
+        function selectCheckpoint(id) {
+            const checkpoint = checkpointDirectory.get(id);
+            if (!checkpoint) return;
+            if (checkpoint.floor !== activeFloor) selectFloor(checkpoint.floor);
+            selectedCheckpointId = id;
+            checkpointStatus.textContent = `${id} — ${checkpoint.description}. Planned position on ${floorNames[checkpoint.floor]}; not a live location fix.`;
+            updateSelectedCheckpoint();
+        }
+
+        function installCheckpointOverlays() {
+            const svgDocument = floorMap.contentDocument;
+            if (!svgDocument?.documentElement) return;
+            const currentUrl = svgDocument.URL || "";
+            if (!currentUrl.endsWith(`floor-${activeFloor}.svg`)) return;
+            const svgRoot = svgDocument.documentElement;
+            svgRoot.querySelector("#neu-qr-checkpoints")?.remove();
+            const overlay = svgDocument.createElementNS(svgNS, "g");
+            overlay.id = "neu-qr-checkpoints";
+            overlay.dataset.floor = String(activeFloor);
+            for (const checkpoint of checkpointsByFloor[activeFloor]) {
+                const marker = svgDocument.createElementNS(svgNS, "g");
+                marker.setAttribute("transform", `translate(${checkpoint.x} ${checkpoint.y})`);
+                marker.setAttribute("data-checkpoint-id", checkpoint.id);
+                marker.setAttribute("role", "button");
+                marker.setAttribute("tabindex", "0");
+                marker.setAttribute("aria-label", `${checkpoint.id}: ${checkpoint.description}`);
+                marker.style.cursor = "pointer";
+                const hitArea = svgDocument.createElementNS(svgNS, "circle");
+                hitArea.setAttribute("r", "27");
+                hitArea.setAttribute("fill", "transparent");
+                hitArea.setAttribute("pointer-events", "all");
+                const circle = svgDocument.createElementNS(svgNS, "circle");
+                circle.setAttribute("class", "neu-qr-visible-circle");
+                circle.setAttribute("r", "17");
+                circle.setAttribute("fill", "#1477e6");
+                circle.setAttribute("stroke", "#ffffff");
+                circle.setAttribute("stroke-width", "3");
+                circle.setAttribute("pointer-events", "none");
+                const number = svgDocument.createElementNS(svgNS, "text");
+                number.setAttribute("x", "0");
+                number.setAttribute("y", "5");
+                number.setAttribute("font-size", "15");
+                number.setAttribute("font-family", "Arial, sans-serif");
+                number.setAttribute("font-weight", "bold");
+                number.setAttribute("text-anchor", "middle");
+                number.setAttribute("fill", "#ffffff");
+                number.setAttribute("pointer-events", "none");
+                number.textContent = String(Number(checkpoint.id.split("QR")[1]));
+                const title = svgDocument.createElementNS(svgNS, "title");
+                title.textContent = `${checkpoint.id} — ${checkpoint.description}`;
+                marker.append(hitArea, circle, number, title);
+                marker.addEventListener("click", () => selectCheckpoint(checkpoint.id));
+                marker.addEventListener("keydown", event => {
+                    if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        selectCheckpoint(checkpoint.id);
+                    }
+                });
+                overlay.appendChild(marker);
+            }
+            svgRoot.appendChild(overlay);
+            updateCheckpointVisibility();
+            updateSelectedCheckpoint();
+        }
+
+        function buildCheckpointList(floor) {
+            checkpointList.replaceChildren();
+            const checkpoints = checkpointsByFloor[floor];
+            checkpointCount.textContent = `${checkpoints.length} checkpoints on ${floorNames[floor]} (20 total)`;
+            for (const checkpoint of checkpoints) {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.className = "checkpoint-item";
+                button.dataset.checkpointId = checkpoint.id;
+                const code = document.createElement("strong");
+                code.textContent = checkpoint.id;
+                const description = document.createElement("small");
+                description.textContent = checkpoint.description;
+                button.append(code, description);
+                button.addEventListener("click", () => selectCheckpoint(checkpoint.id));
+                checkpointList.appendChild(button);
+            }
+            updateSelectedCheckpoint();
+        }
+        qrToggle.addEventListener("change", updateCheckpointVisibility);
+
+
+        function updateSelectedRoom() {
+            document.querySelectorAll(".room-item").forEach(button => {
+                const selected = button.dataset.roomId === selectedCode;
+                button.classList.toggle("selected-room", selected);
+                button.setAttribute("aria-pressed", String(selected));
+            });
+
+            const svgDocument = floorMap.contentDocument;
+            if (!svgDocument) return;
+            const activeOverlay = svgDocument.getElementById("neu-room-overlays");
+            if (!activeOverlay || Number(activeOverlay.dataset.floor) !== activeFloor) return;
+
+            activeOverlay.querySelectorAll("[data-room-id]").forEach(shape => {
+                const selected = shape.getAttribute("data-room-id") === selectedCode;
+                shape.setAttribute("fill-opacity", selected ? "0.52" : "0");
+                shape.setAttribute("stroke-opacity", selected ? "1" : "0");
+                shape.setAttribute("stroke-width", selected ? "3" : "0");
+                shape.setAttribute("aria-pressed", String(selected));
+            });
+        }
+
+        function installRoomOverlays() {
+            const svgDocument = floorMap.contentDocument;
+            if (!svgDocument || !svgDocument.documentElement) return;
+            const currentUrl = svgDocument.URL || "";
+            if (!currentUrl.endsWith(`floor-${activeFloor}.svg`)) return;
+
+            const svgRoot = svgDocument.documentElement;
+            svgRoot.querySelector("#neu-room-overlays")?.remove();
+            const overlay = svgDocument.createElementNS(svgNS, "g");
+            overlay.id = "neu-room-overlays";
+            overlay.dataset.floor = String(activeFloor);
+            overlay.setAttribute("transform", `scale(${1600 / 1408})`);
+
+            for (const room of roomsByFloor[activeFloor]) {
+                const [x, y, width, height] = room.box;
+                const rect = svgDocument.createElementNS(svgNS, "rect");
+                rect.setAttribute("x", x + 2);
+                rect.setAttribute("y", y + 2);
+                rect.setAttribute("width", Math.max(1, width - 4));
+                rect.setAttribute("height", Math.max(1, height - 4));
+                rect.setAttribute("rx", "2");
+                rect.setAttribute("fill", "#f6c653");
+                rect.setAttribute("fill-opacity", "0");
+                rect.setAttribute("stroke", "#b97700");
+                rect.setAttribute("stroke-opacity", "0");
+                rect.setAttribute("pointer-events", "all");
+                rect.setAttribute("tabindex", "0");
+                rect.setAttribute("role", "button");
+                rect.setAttribute("data-room-id", room.code);
+                rect.setAttribute("data-label", room.name);
+                rect.setAttribute("aria-label", `${room.code}, ${room.name}`);
+                rect.style.cursor = "pointer";
+                rect.addEventListener("click", () => selectRoom(room.code));
+                rect.addEventListener("keydown", event => {
+                    if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        selectRoom(room.code);
+                    }
+                });
+                const title = svgDocument.createElementNS(svgNS, "title");
+                title.textContent = `${room.code} — ${room.name}`;
+                rect.appendChild(title);
+                overlay.appendChild(rect);
+            }
+            svgRoot.appendChild(overlay);
+            updateSelectedRoom();
+        }
+
+        floorMap.addEventListener("load", () => {
+            installRoomOverlays();
+            installCheckpointOverlays();
+            installPositionOverlay();
+        });
+
+        function selectFloor(floor, roomCode = selectedCode) {
+            const number = Number(floor);
+            if (!Number.isInteger(number) || number < 0 || number > 3) return;
+            const changedFloor = number !== activeFloor;
+            activeFloor = number;
+            selectedCode = roomCode;
+            if (changedFloor) {
+                selectedCheckpointId = null;
+                checkpointStatus.textContent = "Select a blue marker or checkpoint below to view its location.";
+            }
+            buildCheckpointList(number);
+
+            floorButtons.forEach(button => {
+                const selected = Number(button.dataset.floor) === number;
+                button.classList.toggle("active-floor", selected);
+                button.setAttribute("aria-pressed", String(selected));
+            });
+
+            roomList.replaceChildren();
+            const rooms = roomsByFloor[number];
+            roomCount.textContent = `${rooms.length} mapped room areas on ${floorNames[number]} (partial directory).`;
+            rooms.forEach(room => {
+                const item = document.createElement("button");
+                item.type = "button";
+                item.className = "room-item";
+                item.dataset.roomId = room.code;
+                const code = document.createElement("strong");
+                code.textContent = room.code;
+                const name = document.createElement("small");
+                name.textContent = room.name;
+                item.append(code, name);
+                item.addEventListener("click", () => selectRoom(room.code));
+                roomList.appendChild(item);
+            });
+
+            const path = `maps/egitim-sarayi/floor-${number}.svg`;
+            floorMap.setAttribute("aria-label", `Corrected ${floorNames[number]} plan of Eğitim Sarayı`);
+            if (changedFloor || !floorMap.data.endsWith(path)) {
+                floorMap.data = path;
+            } else {
+                installRoomOverlays();
+                installCheckpointOverlays();
+                installPositionOverlay();
+            }
+            updatePositionStatus();
+            const thisLoad = ++loadSequence;
+            mapStatus.textContent = `Loading ${floorNames[number]} plan...`;
+            fetch(path).then(response => {
+                if (thisLoad !== loadSequence) return;
+                mapStatus.textContent = response.ok
+                    ? `${floorNames[number]} — tap a room or choose its code to highlight it (approximate outline).`
+                    : `Cannot load ${path}. Verify the corrected SVG file is in the maps folder.`;
+            }).catch(() => {
+                if (thisLoad === loadSequence) mapStatus.textContent = "Cannot load floor plan. Check your local server and SVG path.";
+            });
+            updateSelectedRoom();
+        }
+
+        function selectRoom(rawCode) {
+            const code = normalizeCode(rawCode);
+            const room = directory.get(code);
+            if (!room) {
+                searchResult.textContent = `“${rawCode.trim()}” is not in the current mapped directory. Check the code on the floor plan.`;
+                return;
+            }
+            roomInput.value = room.code;
+            saveDestination(room.code);
+            selectFloor(room.floor, room.code);
+            searchResult.textContent = `${room.code} — ${room.name}, ${floorNames[room.floor]}. Approximate area highlighted in yellow.`;
+            searchResult.classList.add("selected-room-detail");
+        }
+
+        floorButtons.forEach(button => button.addEventListener("click", () => {
+            searchResult.textContent = "";
+            searchResult.classList.remove("selected-room-detail");
+            selectFloor(button.dataset.floor);
+        }));
+        searchForm.addEventListener("submit", event => {
+            event.preventDefault();
+            selectRoom(roomInput.value);
+        });
+        const urlParams = new URLSearchParams(window.location.search);
+        const initialRoom = urlParams.get("room");
+        const initialCheckpoint = urlParams.get("checkpoint");
+        selectFloor(0);
+        if (initialRoom) {
+            selectRoom(initialRoom);
+        } else if (initialCheckpoint) {
+            // Retain a chosen classroom across separate QR links opened in the same browser.
+            const rememberedRoom = loadDestination();
+            if (rememberedRoom && directory.has(normalizeCode(rememberedRoom))) {
+                selectRoom(rememberedRoom);
+            }
+        }
+        if (initialCheckpoint !== null) applyCheckpointLink(initialCheckpoint);
+        </script>
+
+    <script src="fixed-routes.js"></script>
+    <script src="heading.js"></script>
+    <script src="positioning.js"></script>
+    <script src="pdr.js"></script>
+
+</body>
+</html>
