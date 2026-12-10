@@ -1589,7 +1589,7 @@
         selectFloor(0);
         if (initialRoom) {
             selectRoom(initialRoom);
-        } else if (initialCheckpoint) {
+        } else {
             // Retain a chosen classroom across separate QR links opened in the same browser.
             const rememberedRoom = loadDestination();
             if (rememberedRoom && directory.has(normalizeCode(rememberedRoom))) {
@@ -1605,6 +1605,7 @@
     <script src="constraints.js"></script>
     <script src="positioning.js"></script>
     <script src="guidance.js"></script>
+    <script src="route-rejoin.js"></script>
     <script src="pdr.js"></script>
 
 </body>

@@ -274,6 +274,23 @@ const PDR = (() => {
    PDR NAVIGATION CONTROLS
    ========================================== */
 
+// Floor guidance is based on the confirmed checkpoint, not the floor being viewed.
+function neuFloorMessage(room, checkpoint, names, route) {
+    if (!room) return { summary: checkpoint ? `Current floor: ${names[checkpoint.floor]}` : 'Current floor: not confirmed', message: 'Choose a destination to see floor guidance.', detail: '' };
+    const destination = names[room.floor];
+    const summary = `Current floor: ${checkpoint ? names[checkpoint.floor] : 'not confirmed'} · Destination: ${room.code} — ${destination}`;
+    if (!checkpoint) return { summary, message: `Your destination is on the ${destination}.`, detail: 'Scan or confirm your current checkpoint to get floor directions.' };
+    const delta = room.floor - checkpoint.floor;
+    if (!delta) return { summary, message: 'Your destination is on this floor.', detail: route ? 'Follow the blue route to the approximate room entrance.' : 'Check the room location on the map.' };
+    const count = Math.abs(delta);
+    const direction = delta > 0 ? 'up' : 'down';
+    const message = `Your destination is on the ${destination}. Go ${direction} ${count} ${count === 1 ? 'floor' : 'floors'}.`;
+    const detail = route?.cross && route.nextCheckpoint
+        ? `Follow the blue route to the planned staircase. Verify access, go ${direction} one floor to the ${names[route.next]}, then scan or confirm ${route.nextCheckpoint}.`
+        : 'No mapped staircase route is available. Verify the staircase and checkpoint on site.';
+    return { summary, message, detail };
+}
+
 document.addEventListener("DOMContentLoaded", () => {
 
     const panel = document.createElement("section");
@@ -372,10 +389,22 @@ document.addEventListener("DOMContentLoaded", () => {
         </div>
 
         <div id="neu-guidance" style="background:white;padding:12px;border-radius:8px;margin-top:12px;">
+            <div id="neu-floor-guidance" role="status" aria-atomic="true" style="background:#eef5ff;border:1px solid #bfd4ef;border-left:4px solid #2563eb;border-radius:8px;padding:12px;margin-bottom:12px;overflow-wrap:anywhere;">
+                <div id="neu-floor-summary" style="font-size:13px;margin-bottom:6px;"></div>
+                <strong id="neu-floor-message" style="display:block;font-size:18px;line-height:1.35;"></strong>
+                <div id="neu-floor-detail" style="font-size:14px;margin-top:6px;"></div>
+            </div>
             <strong id="neu-instruction">Choose a destination and start navigation.</strong>
             <p id="neu-remaining">Remaining distance: —</p>
             <p id="neu-constraint">Corridor matching: ready (pilot).</p>
             <button type="button" id="neu-show-live">Show my estimated position</button>
+            <label style="display:block;margin-top:8px"><input type="checkbox" id="neu-auto-center" checked> Center map on start and checkpoint correction</label>
+            <div style="margin-top:12px">
+                <label for="neu-correct-id">Correct position at a checkpoint (scan with camera, or enter its ID)</label>
+                <input id="neu-correct-id" type="text" placeholder="G-QR01 or checkpoint URL" style="width:100%;box-sizing:border-box;margin:6px 0">
+                <button type="button" id="neu-correct">Confirm checkpoint</button>
+                <p id="neu-correct-status" role="status">Only confirm a checkpoint you are physically standing at.</p>
+            </div>
             <label style="display:block;margin-top:8px"><input type="checkbox" id="neu-show-areas"> Show pilot walkable areas (testing)</label>
         </div>
         <p style="font-size: 13px; margin-top: 15px;">
@@ -435,17 +464,76 @@ document.addEventListener("DOMContentLoaded", () => {
         else if(confirmedPosition)selectFloor(confirmedPosition.floor,selectedCode);
         floorMap.scrollIntoView({block:"center",behavior:"smooth"});
     });
-    function updateGuidance() {
+    let reroute = null, rerouteKey = "", offSamples = 0;
+    const center = () => {
+        if(document.getElementById("neu-auto-center").checked) floorMap.scrollIntoView({block:"center",behavior:"smooth"});
+    };
+    const correctionStatus=document.getElementById("neu-correct-status");
+    document.getElementById("neu-correct").addEventListener("click",()=>{
+        let raw=document.getElementById("neu-correct-id").value.trim();
+        try { if(/^https?:\/\//i.test(raw)) raw=new URL(raw).searchParams.get("checkpoint")||""; } catch {raw="";}
+        const cp=checkpointDirectory.get(raw.toUpperCase());
+        if(!cp){correctionStatus.textContent="Unknown checkpoint. Check the ID; position unchanged.";return;}
+        if(!window.confirm(`Are you physically at ${cp.id} — ${cp.description}?`))return;
+        try {
+            reroute=null;rerouteKey="";offSamples=0;
+            Positioning.setPosition(cp.x,cp.y,cp.floor);
+            applyCheckpointLink(cp.id);
+            // Keep the destination and current sensor session; reset only the anchor.
+            const url=new URL(location.href);url.searchParams.set("checkpoint",cp.id);url.searchParams.delete("room");history.replaceState(null,"",url);
+            correctionStatus.textContent=`Position corrected at ${cp.id}. ${PDR.getStatus().active?"Tracking continues.":"Tap Start Navigation when ready."}`;
+            updateFloorGuidance();updateGuidance();center();
+        } catch(error){correctionStatus.textContent=error.message;}
+    });
+    if(confirmedPosition) correctionStatus.textContent=`Checkpoint ${confirmedPosition.id} recognized. Your saved destination is retained if available. Tap Start Navigation to enable sensors.`;
+    function drawRejoin() {
+        const doc=floorMap.contentDocument;
+        if(!doc?.documentElement || !doc.URL.endsWith(`floor-${activeFloor}.svg`))return;
+        doc.getElementById("neu-rejoin-route")?.remove();
+        const original=doc.getElementById("neu-fixed-route");
+        if(original)original.style.display=reroute&&reroute.floor===activeFloor?"none":"";
+        if(!reroute||reroute.floor!==activeFloor)return;
+        const line=doc.createElementNS(svgNS,"polyline");line.id="neu-rejoin-route";
+        line.setAttribute("points",reroute.points.map(p=>p.join(",")).join(" "));
+        for(const [k,v] of Object.entries({fill:"none",stroke:"#075dcc","stroke-width":"6","stroke-dasharray":"11 6","stroke-linecap":"round","stroke-linejoin":"round","pointer-events":"none"}))line.setAttribute(k,v);
+        doc.documentElement.insertBefore(line,doc.getElementById("neu-position-overlay")||null);
+    }
+    floorMap.addEventListener("load",drawRejoin);
+    function updateFloorGuidance() {
+        const room = directory.get(selectedCode);
+        const route = window.NeuFixedRoute.get(confirmedPosition, selectedCode);
+        const info = neuFloorMessage(room, confirmedPosition, floorNames, route);
+        for (const [id, value] of [["neu-floor-summary", info.summary], ["neu-floor-message", info.message], ["neu-floor-detail", info.detail]]) {
+            const element = document.getElementById(id);
+            if (element.textContent !== value) element.textContent = value;
+        }
+    }
+    function updateGuidance(fromStep=false) {
         const p=Positioning.getPosition(), c=Positioning.getCalibration();
         if(!PDR.getStatus().active)return;
-        const route=window.NeuFixedRoute.get(confirmedPosition,selectedCode);
-        const g=Guidance.estimate(route,p,c.unitsPerMeter,c.mapRotation,Heading.getHeading());
-        instruction.textContent=g?g.instruction:"Choose a mapped destination for route guidance.";
+        const fixed=window.NeuFixedRoute.get(confirmedPosition,selectedCode);
+        const key=`${confirmedPosition?.id||""}:${selectedCode||""}`;
+        const keyChanged=key!==rerouteKey;
+        if(keyChanged){reroute=null;offSamples=0;rerouteKey=key;}
+        let g=Guidance.estimate(reroute||fixed,p,c.unitsPerMeter,c.mapRotation,Heading.getHeading());
+        if(fromStep){
+            offSamples=g&&g.off>3.5?offSamples+1:0;
+            if(offSamples>=3){
+                const candidate=RouteRejoin.find(fixed,p,c.unitsPerMeter);
+                if(candidate){reroute=candidate;g=Guidance.estimate(reroute,p,c.unitsPerMeter,c.mapRotation,Heading.getHeading());}
+                offSamples=0;
+            }
+        }
+        if(fromStep || keyChanged)drawRejoin();
+        instruction.textContent=g?(reroute?"Rejoin route: ":"")+g.instruction:"Choose a mapped destination for route guidance.";
         remaining.textContent=g?`Estimated remaining on this floor: ${Math.round(g.remaining)} m · ${Math.ceil(g.remaining/1.1/60)} min at typical walking speed`:"Remaining distance: —";
         constraint.textContent=p.limited?"Movement limited by pilot corridor boundary. Check your actual location.":`Corridor matching active${p.correction>0.1?` · checkpoint adjusted ${p.correction.toFixed(1)} m to mapped walking area`:""}.`;
     }
     const previousRoomUpdate=updateSelectedRoom;
-    updateSelectedRoom=function(){previousRoomUpdate();updateGuidance();};
+    updateSelectedRoom=function(){previousRoomUpdate();updateFloorGuidance();updateGuidance();drawRejoin();};
+    const previousPositionUpdate=updatePositionStatus;
+    updatePositionStatus=function(){previousPositionUpdate();updateFloorGuidance();};
+    updateFloorGuidance();
 
     Heading.onHeading((degrees) => {
 
@@ -495,6 +583,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const stepDistance = data.stepDistance;
 
             Positioning.move(stepDistance, currentHeading);
+            updateGuidance(true);
 
         }
 
@@ -527,6 +616,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 confirmedPosition.floor
             );
 
+            reroute=null;rerouteKey="";offSamples=0;
+            selectFloor(confirmedPosition.floor,selectedCode);
             await Heading.start();
             await PDR.start();
             updateGuidance();
@@ -538,6 +629,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 "Tracking enabled: Waiting for walking steps";
 
             stopButton.disabled = false;
+            center();
 
         } catch (error) {
 
@@ -560,6 +652,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         PDR.stop();
         Heading.stop();
+        reroute=null;offSamples=0;drawRejoin();
         headingDisplay.textContent = "--";
 
         status.textContent =
