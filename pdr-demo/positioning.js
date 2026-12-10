@@ -12,13 +12,18 @@ const Positioning = (() => {
     let floor = null;
 
     let positionCallback = null;
+    let limited = false;
+    let correction = 0;
 
     // Set starting position from a QR checkpoint
     function setPosition(startX, startY, startFloor) {
 
-        x = startX;
-        y = startY;
+        const anchor = Constraints.nearest(startFloor, [startX, startY]);
+        if (!anchor || anchor.distance > 45) throw new Error("Checkpoint is outside the mapped walking area. Verify its position.");
+        [x, y] = anchor.point;
         floor = startFloor;
+        correction = anchor.distance / config.unitsPerMeter;
+        limited = false;
 
         notifyPosition();
     }
@@ -43,8 +48,9 @@ const Positioning = (() => {
         const movement =
             distance * config.unitsPerMeter;
 
-        x += movement * Math.sin(radians);
-        y -= movement * Math.cos(radians);
+        const result = Constraints.move(floor, [x,y], [x + movement * Math.sin(radians), y - movement * Math.cos(radians)]);
+        [x,y] = result.point;
+        limited = result.limited;
 
         notifyPosition();
     }
@@ -55,7 +61,7 @@ const Positioning = (() => {
         return {
             x: x,
             y: y,
-            floor: floor
+            floor: floor, limited, correction
         };
     }
 
@@ -91,7 +97,8 @@ const Positioning = (() => {
         move,
         getPosition,
         onPosition,
-        calibrate
+        calibrate,
+        getCalibration: () => ({...config})
     };
 
 })();

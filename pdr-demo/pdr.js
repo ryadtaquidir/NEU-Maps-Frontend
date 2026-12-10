@@ -202,7 +202,8 @@ const PDR = (() => {
                     stepCallback({
                         steps: steps,
                         distance: distance,
-                        newSteps: acceptedSteps
+                        newSteps: acceptedSteps,
+                        stepDistance: acceptedSteps * config.stepLength
                     });
                 }
 
@@ -370,6 +371,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
         </div>
 
+        <div id="neu-guidance" style="background:white;padding:12px;border-radius:8px;margin-top:12px;">
+            <strong id="neu-instruction">Choose a destination and start navigation.</strong>
+            <p id="neu-remaining">Remaining distance: —</p>
+            <p id="neu-constraint">Corridor matching: ready (pilot).</p>
+            <button type="button" id="neu-show-live">Show my estimated position</button>
+            <label style="display:block;margin-top:8px"><input type="checkbox" id="neu-show-areas"> Show pilot walkable areas (testing)</label>
+        </div>
         <p style="font-size: 13px; margin-top: 15px;">
             Experimental PDR tracking.
             Walking distance is estimated.
@@ -404,6 +412,41 @@ document.addEventListener("DOMContentLoaded", () => {
     const headingDisplay =
         document.getElementById("pdr-heading");
 
+    const instruction = document.getElementById("neu-instruction");
+    const remaining = document.getElementById("neu-remaining");
+    const constraint = document.getElementById("neu-constraint");
+    const showAreas = document.getElementById("neu-show-areas");
+    function drawAreas() {
+        const doc = floorMap.contentDocument;
+        if (!doc?.documentElement || !doc.URL.endsWith(`floor-${activeFloor}.svg`)) return;
+        doc.getElementById("neu-walkable-debug")?.remove();
+        if (!showAreas.checked) return;
+        const g=doc.createElementNS(svgNS,"g");g.id="neu-walkable-debug";g.setAttribute("pointer-events","none");
+        for(const poly of WalkableAreas.get(activeFloor)) {
+            const el=doc.createElementNS(svgNS,"polygon");el.setAttribute("points",poly.map(p=>p.join(",")).join(" "));el.setAttribute("fill","#16a34a");el.setAttribute("fill-opacity","0.13");el.setAttribute("stroke","#15803d");el.setAttribute("stroke-width","1");g.append(el);
+        }
+        doc.documentElement.insertBefore(g,doc.getElementById("neu-fixed-route")||doc.getElementById("neu-room-overlays")||null);
+    }
+    showAreas.addEventListener("change",drawAreas);
+    floorMap.addEventListener("load",drawAreas);
+    document.getElementById("neu-show-live").addEventListener("click",()=>{
+        const p=Positioning.getPosition();
+        if(Number.isFinite(p.x))selectFloor(p.floor,selectedCode);
+        else if(confirmedPosition)selectFloor(confirmedPosition.floor,selectedCode);
+        floorMap.scrollIntoView({block:"center",behavior:"smooth"});
+    });
+    function updateGuidance() {
+        const p=Positioning.getPosition(), c=Positioning.getCalibration();
+        if(!PDR.getStatus().active)return;
+        const route=window.NeuFixedRoute.get(confirmedPosition,selectedCode);
+        const g=Guidance.estimate(route,p,c.unitsPerMeter,c.mapRotation,Heading.getHeading());
+        instruction.textContent=g?g.instruction:"Choose a mapped destination for route guidance.";
+        remaining.textContent=g?`Estimated remaining on this floor: ${Math.round(g.remaining)} m · ${Math.ceil(g.remaining/1.1/60)} min at typical walking speed`:"Remaining distance: —";
+        constraint.textContent=p.limited?"Movement limited by pilot corridor boundary. Check your actual location.":`Corridor matching active${p.correction>0.1?` · checkpoint adjusted ${p.correction.toFixed(1)} m to mapped walking area`:""}.`;
+    }
+    const previousRoomUpdate=updateSelectedRoom;
+    updateSelectedRoom=function(){previousRoomUpdate();updateGuidance();};
+
     Heading.onHeading((degrees) => {
 
     const directions = [
@@ -416,12 +459,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
     headingDisplay.textContent =
         Math.round(degrees) % 360 + "° " + direction;
+    updateGuidance();
 
 });
 
     // Update the live position on the floor map
     Positioning.onPosition((position) => {
 
+        updateGuidance();
         if (position.floor !== activeFloor) return;
 
         const svgDocument = floorMap.contentDocument;
@@ -432,7 +477,7 @@ document.addEventListener("DOMContentLoaded", () => {
             "neu-position-overlay"
         );
 
-        if (!marker) return;
+        if (!marker || !svgDocument.URL.endsWith(`floor-${activeFloor}.svg`)) return;
 
         marker.setAttribute(
             "transform",
@@ -447,7 +492,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         if (Number.isFinite(currentHeading)) {
 
-            const stepDistance = data.newSteps * 0.67;
+            const stepDistance = data.stepDistance;
 
             Positioning.move(stepDistance, currentHeading);
 
@@ -484,6 +529,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
             await Heading.start();
             await PDR.start();
+            updateGuidance();
 
             stepsDisplay.textContent = "0";
             distanceDisplay.textContent = "0.00 m";
@@ -518,6 +564,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         status.textContent =
             "Tracking status: Stopped";
+        instruction.textContent = "Tracking stopped. Scan a checkpoint to correct your location before restarting.";
 
         startButton.disabled = false;
         stopButton.disabled = true;

@@ -227,6 +227,19 @@
         return left.concat(right);
     }
 
+    // Expose the same fixed route to the live guidance panel, independent of viewed floor.
+    window.NeuFixedRoute = { get(checkpoint, code) {
+        if (!checkpoint || !code) return null;
+        const room = directory.get(code), floor = checkpoint.floor, d = data[floor];
+        if (!room || !d || !data[room.floor].rooms[room.code]) return null;
+        const cross = floor !== room.floor;
+        const start = d.checkpoints[checkpoint.id], end = cross ? d.checkpoints[d.stairs] : d.rooms[room.code];
+        if (!start || !end) return null;
+        const points = (cross && checkpoint.id === d.stairs ? [end.at(-1)] : join([d.root,...start],[d.root,...end])).map(p=>p.map(v=>v*scale));
+        const next = cross ? floor + Math.sign(room.floor-floor) : null;
+        return {points, floor, code, cross, next, nextCheckpoint: cross ? data[next].stairs : null};
+    }};
+
     // Create the walking route interface.
 
     const panel = document.createElement('section');
@@ -258,7 +271,7 @@
         'Test only. Blue dashed paths start at an approximate ' +
         'corridor or stair landing near the QR marker. ' +
         'Verify doors, stairs and access on site. ' +
-        'Not live tracking or emergency directions.';
+        'Separate from live position estimation; not emergency directions.';
 
     panel.append(heading, status, show, notice);
 

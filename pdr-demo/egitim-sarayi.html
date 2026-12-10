@@ -109,7 +109,7 @@
 
             <section class="checkpoint-section" aria-labelledby="checkpoint-heading">
                 <h3 id="checkpoint-heading">QR Checkpoint Locations</h3>
-                <p class="checkpoint-notice">Blue numbered markers show the 20 planned QR locations. Positions are approximate and must be verified on site. Scanning a QR code with the phone camera opens a checkpoint link and sets a known map position. Live movement tracking is not yet connected.</p>
+                <p class="checkpoint-notice">Blue numbered markers show the 20 planned QR locations. Positions are approximate and must be verified on site. Scanning a QR code with the phone camera opens a checkpoint link and sets a known map position. Live movement tracking is experimental; start it after opening a checkpoint.</p>
                 <div class="checkpoint-controls">
                     <label for="show-qr-markers"><input id="show-qr-markers" type="checkbox" checked> Show QR markers on map</label>
                     <span id="checkpoint-count"></span>
@@ -1235,7 +1235,7 @@
             showMyPositionButton.disabled = false;
             const location = `${confirmedPosition.id} — ${confirmedPosition.description}`;
             positionStatus.textContent = confirmedPosition.floor === activeFloor
-                ? `Checkpoint link recognized: ${location}. Green YOU marker placed at this checkpoint on ${floorNames[confirmedPosition.floor]}. This is not live tracking.`
+                ? `Checkpoint link recognized: ${location}. Green YOU marker placed at this checkpoint on ${floorNames[confirmedPosition.floor]}. Start Navigation to enable estimated live tracking.`
                 : `Last checkpoint link: ${location}, ${floorNames[confirmedPosition.floor]}. Select “Show my checkpoint on map” to view the green YOU marker.`;
         }
 
@@ -1249,7 +1249,9 @@
             if (!currentUrl.endsWith(`floor-${activeFloor}.svg`)) return;
             const overlay = svgDocument.createElementNS(svgNS, "g");
             overlay.id = "neu-position-overlay";
-            overlay.setAttribute("transform", `translate(${confirmedPosition.x} ${confirmedPosition.y})`);
+            const live = typeof Positioning !== "undefined" ? Positioning.getPosition() : null;
+            const displayed = live && live.floor === activeFloor && Number.isFinite(live.x) ? live : confirmedPosition;
+            overlay.setAttribute("transform", `translate(${displayed.x} ${displayed.y})`);
             overlay.setAttribute("pointer-events", "none");
             const halo = svgDocument.createElementNS(svgNS, "circle");
             halo.setAttribute("r", "29");
@@ -1599,7 +1601,10 @@
 
     <script src="fixed-routes.js"></script>
     <script src="heading.js"></script>
+    <script src="walkable-areas.js"></script>
+    <script src="constraints.js"></script>
     <script src="positioning.js"></script>
+    <script src="guidance.js"></script>
     <script src="pdr.js"></script>
 
 </body>
