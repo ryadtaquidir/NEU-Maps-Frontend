@@ -395,6 +395,16 @@ document.addEventListener("DOMContentLoaded", () => {
                 <div id="neu-floor-detail" style="font-size:14px;margin-top:6px;"></div>
             </div>
             <strong id="neu-instruction">Choose a destination and start navigation.</strong>
+            <div id="neu-nav-state" role="status" style="background:#eef5ff;padding:10px;margin-top:8px;border-radius:6px">Ready to navigate.</div>
+            <style>
+                #neu-arrival-actions:not([hidden]) { display:grid; gap:12px; width:100%; max-width:360px; margin:12px auto; }
+                #neu-arrival-actions[hidden] { display:none !important; }
+                #neu-arrival-actions button { box-sizing:border-box; width:100%; min-height:48px; margin:0; padding:12px 16px; border-radius:8px; white-space:normal; line-height:1.35; }
+                #neu-arrival-actions #neu-finish { background:#15803d; color:#fff; border:2px solid #15803d; }
+                #neu-arrival-actions #neu-continue { background:#fff; color:#163a70; border:2px solid #163a70; }
+            </style>
+            <div id="neu-arrival-actions" hidden><button type="button" id="neu-finish">Confirm arrival &amp; finish</button> <button type="button" id="neu-continue">Not there yet</button></div>
+            <button type="button" id="neu-new-destination" hidden>Choose another destination</button>
             <p id="neu-remaining">Remaining distance: —</p>
             <p id="neu-constraint">Corridor matching: ready (pilot).</p>
             <button type="button" id="neu-show-live">Show my estimated position</button>
@@ -465,6 +475,20 @@ document.addEventListener("DOMContentLoaded", () => {
         floorMap.scrollIntoView({block:"center",behavior:"smooth"});
     });
     let reroute = null, rerouteKey = "", offSamples = 0;
+    let nearSamples=0, onSamples=0, offRoute=false, ready=false, dismissed=false, correcting=false, needsCheckpoint=false;
+    const navState=document.getElementById("neu-nav-state"), actions=document.getElementById("neu-arrival-actions"), nextDestination=document.getElementById("neu-new-destination");
+    function state(text,tone="normal") {if(navState.textContent!==text)navState.textContent=text;navState.style.background=tone==="warn"?"#fff3d6":tone==="success"?"#dcfce7":"#eef5ff";}
+    function resetProgress(){offSamples=0;nearSamples=0;onSamples=0;offRoute=false;ready=false;dismissed=false;actions.hidden=true;}
+    function stopSession(){PDR.stop();Heading.stop();reroute=null;resetProgress();drawRejoin();headingDisplay.textContent="--";startButton.disabled=false;stopButton.disabled=true;}
+    document.getElementById("neu-finish").addEventListener("click",()=>{
+        if(!ready||!PDR.getStatus().active)return;
+        const code=selectedCode;stopSession();needsCheckpoint=true;clearDestinationButton.click();
+        const url=new URL(location.href);url.searchParams.delete("room");url.searchParams.delete("checkpoint");history.replaceState(null,"",url);
+        status.textContent="Tracking status: Navigation completed";instruction.textContent=`Arrival confirmed at ${code}.`;remaining.textContent="Navigation finished.";
+        state(`You have arrived at ${code}. Navigation completed.`,"success");nextDestination.hidden=false;
+    });
+    document.getElementById("neu-continue").addEventListener("click",()=>{dismissed=true;ready=false;nearSamples=0;actions.hidden=true;updateGuidance();});
+    nextDestination.addEventListener("click",()=>{nextDestination.hidden=true;state("Choose a new destination and confirm your current checkpoint.");instruction.textContent="Choose a new destination.";roomInput.focus();roomInput.scrollIntoView({block:"center",behavior:"smooth"});});
     const center = () => {
         if(document.getElementById("neu-auto-center").checked) floorMap.scrollIntoView({block:"center",behavior:"smooth"});
     };
@@ -476,14 +500,14 @@ document.addEventListener("DOMContentLoaded", () => {
         if(!cp){correctionStatus.textContent="Unknown checkpoint. Check the ID; position unchanged.";return;}
         if(!window.confirm(`Are you physically at ${cp.id} — ${cp.description}?`))return;
         try {
-            reroute=null;rerouteKey="";offSamples=0;
+            reroute=null;rerouteKey="";resetProgress();correcting=true;
             Positioning.setPosition(cp.x,cp.y,cp.floor);
             applyCheckpointLink(cp.id);
             // Keep the destination and current sensor session; reset only the anchor.
             const url=new URL(location.href);url.searchParams.set("checkpoint",cp.id);url.searchParams.delete("room");history.replaceState(null,"",url);
             correctionStatus.textContent=`Position corrected at ${cp.id}. ${PDR.getStatus().active?"Tracking continues.":"Tap Start Navigation when ready."}`;
-            updateFloorGuidance();updateGuidance();center();
-        } catch(error){correctionStatus.textContent=error.message;}
+            correcting=false;needsCheckpoint=false;updateFloorGuidance();updateGuidance();center();
+        } catch(error){correcting=false;correctionStatus.textContent=error.message;}
     });
     if(confirmedPosition) correctionStatus.textContent=`Checkpoint ${confirmedPosition.id} recognized. Your saved destination is retained if available. Tap Start Navigation to enable sensors.`;
     function drawRejoin() {
@@ -509,28 +533,43 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
     function updateGuidance(fromStep=false) {
+        if(correcting||!PDR.getStatus().active)return;
         const p=Positioning.getPosition(), c=Positioning.getCalibration();
-        if(!PDR.getStatus().active)return;
         const fixed=window.NeuFixedRoute.get(confirmedPosition,selectedCode);
         const key=`${confirmedPosition?.id||""}:${selectedCode||""}`;
         const keyChanged=key!==rerouteKey;
-        if(keyChanged){reroute=null;offSamples=0;rerouteKey=key;}
+        if(keyChanged){reroute=null;resetProgress();rerouteKey=key;}
         let g=Guidance.estimate(reroute||fixed,p,c.unitsPerMeter,c.mapRotation,Heading.getHeading());
+        if(!g){resetProgress();drawRejoin();state("Choose a mapped destination or confirm a checkpoint.");instruction.textContent="No active walking route.";remaining.textContent="Remaining distance: —";return;}
         if(fromStep){
-            offSamples=g&&g.off>3.5?offSamples+1:0;
+            offSamples=g.off>3.5?offSamples+1:0;onSamples=g.off<=2?onSamples+1:0;
+            if(onSamples>=2)offRoute=false;
             if(offSamples>=3){
+                offRoute=true;
                 const candidate=RouteRejoin.find(fixed,p,c.unitsPerMeter);
-                if(candidate){reroute=candidate;g=Guidance.estimate(reroute,p,c.unitsPerMeter,c.mapRotation,Heading.getHeading());}
+                if(candidate){reroute=candidate;g=Guidance.estimate(reroute,p,c.unitsPerMeter,c.mapRotation,Heading.getHeading());offRoute=false;onSamples=0;}
                 offSamples=0;
             }
+            const near=g.arrived&&!fixed.cross&&!p.limited&&g.off<=2.5&&!offRoute;
+            if(!near){nearSamples=0;ready=false;if(!g.arrived)dismissed=false;}
+            else if(!dismissed){nearSamples++;ready=nearSamples>=2;}
         }
-        if(fromStep || keyChanged)drawRejoin();
-        instruction.textContent=g?(reroute?"Rejoin route: ":"")+g.instruction:"Choose a mapped destination for route guidance.";
-        remaining.textContent=g?`Estimated remaining on this floor: ${Math.round(g.remaining)} m · ${Math.ceil(g.remaining/1.1/60)} min at typical walking speed`:"Remaining distance: —";
+        if(!g.arrived||fixed.cross||p.limited||offRoute){ready=false;nearSamples=0;}
+        actions.hidden=!ready;
+        if(fromStep||keyChanged)drawRejoin();
+        if(ready)state(`You may have arrived at ${fixed.code}. Check the room sign, then confirm arrival.`,"success");
+        else if(offRoute)state("Off route: no modeled nearby connector. Stop, check the map or confirm a nearby checkpoint.","warn");
+        else if(g.off>3.5)state("Possible deviation detected. Checking your estimated position…","warn");
+        else if(g.arrived&&fixed.cross)state(`Near the planned staircase. Verify access and confirm ${fixed.nextCheckpoint} on the next floor.`);
+        else if(g.arrived)state(dismissed?"Continue checking room signs. Arrival not confirmed.":"Near destination. Check the room sign; waiting for a consistent position.");
+        else if(reroute)state("Route updated. Follow the blue recovery route; verify corridor access.");
+        else state("On route — follow the blue walking path.");
+        instruction.textContent=(reroute?"Rejoin route: ":"")+g.instruction;
+        remaining.textContent=g.arrived?"Near route endpoint — verify your actual location.":`Estimated remaining on this floor: ${Math.round(g.remaining)} m · ${Math.ceil(g.remaining/1.1/60)} min at typical walking speed`;
         constraint.textContent=p.limited?"Movement limited by pilot corridor boundary. Check your actual location.":`Corridor matching active${p.correction>0.1?` · checkpoint adjusted ${p.correction.toFixed(1)} m to mapped walking area`:""}.`;
     }
     const previousRoomUpdate=updateSelectedRoom;
-    updateSelectedRoom=function(){previousRoomUpdate();updateFloorGuidance();updateGuidance();drawRejoin();};
+    updateSelectedRoom=function(){previousRoomUpdate();if(needsCheckpoint&&selectedCode){nextDestination.hidden=true;state("Confirm your current checkpoint before starting a new journey.");instruction.textContent="New destination selected.";remaining.textContent="Remaining distance: —";}updateFloorGuidance();updateGuidance();drawRejoin();};
     const previousPositionUpdate=updatePositionStatus;
     updatePositionStatus=function(){previousPositionUpdate();updateFloorGuidance();};
     updateFloorGuidance();
@@ -604,6 +643,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         try {
 
+            if(needsCheckpoint)throw new Error("Confirm your current checkpoint before starting another journey.");
             if (!confirmedPosition) {
                 throw new Error(
                     "Scan a QR checkpoint before starting navigation."
@@ -616,7 +656,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 confirmedPosition.floor
             );
 
-            reroute=null;rerouteKey="";offSamples=0;
+            reroute=null;rerouteKey="";resetProgress();nextDestination.hidden=true;
             selectFloor(confirmedPosition.floor,selectedCode);
             await Heading.start();
             await PDR.start();
@@ -650,10 +690,8 @@ document.addEventListener("DOMContentLoaded", () => {
     // Stop navigation
     stopButton.addEventListener("click", () => {
 
-        PDR.stop();
-        Heading.stop();
-        reroute=null;offSamples=0;drawRejoin();
-        headingDisplay.textContent = "--";
+        stopSession();
+        state("Navigation stopped. Confirm a checkpoint before restarting.");
 
         status.textContent =
             "Tracking status: Stopped";
