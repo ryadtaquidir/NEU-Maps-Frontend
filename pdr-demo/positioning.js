@@ -3,8 +3,8 @@
 const Positioning = (() => {
 
     const config = {
-        unitsPerMeter: 10,
-        mapRotation: 0
+        unitsPerMeter: 15.12,
+        mapRotation: 189
     };
 
     let x = null;
